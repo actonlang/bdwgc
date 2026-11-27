@@ -59,13 +59,18 @@
  * that block there.  The test is skipped without the parallel marker (only
  * with it the set-up and the finish run in chunks), the incremental mode,
  * the clock or disappearing links, in the leak detection mode, if no
- * collection would mark in steps, and where `INCLUDE_LINUX_THREAD_DESCR` is
- * defined (with threads and `malloc()` redirected).  With
- * `INCLUDE_LINUX_THREAD_DESCR`, the collector adds the mapping that holds
- * the thread-local storage of the main thread as a root, and that mapping
- * can include the memory where the collector keeps the headers of the
- * blocks and records the start of each heap section.  The header of
- * a block holds the address of the block.
+ * collection would mark in steps, where `INCLUDE_LINUX_THREAD_DESCR` is
+ * defined (with threads and `malloc()` redirected), and in a 32-bit build.
+ * With `INCLUDE_LINUX_THREAD_DESCR`, the collector adds the mapping that
+ * holds the thread-local storage of the main thread as a root, and that
+ * mapping can include the memory where the collector keeps the headers of
+ * the blocks and records the start of each heap section.  The header of
+ * a block holds the address of the block.  In a 32-bit build, words of the
+ * static roots that hold no address, such as the sizes, counts and times
+ * kept by the collector, by a sanitizer runtime and by the system
+ * libraries, can point into the heap (on i386 Linux the collector maps the
+ * heap from the lowest addresses up), and the test cannot tell such a word
+ * from one that holds an address.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -124,7 +129,7 @@
   } while (0)
 
 #if defined(PARALLEL_MARK_DEADLINE) && !defined(GC_NO_FINALIZATION) \
-    && !defined(INCLUDE_LINUX_THREAD_DESCR)
+    && !defined(INCLUDE_LINUX_THREAD_DESCR) && CPP_WORDSZ >= 64
 
 #  define CHECK_OUT_OF_MEMORY(p)            \
     do {                                    \
@@ -715,8 +720,10 @@ main(void)
   printf("test skipped (no disappearing links)\n");
 #  elif !defined(PARALLEL_MARK_DEADLINE)
   printf("test skipped (the set-up and the finish do not run in chunks)\n");
-#  else
+#  elif defined(INCLUDE_LINUX_THREAD_DESCR)
   printf("test skipped (INCLUDE_LINUX_THREAD_DESCR)\n");
+#  else
+  printf("test skipped (32-bit build)\n");
 #  endif
   return 0;
 }
