@@ -30,11 +30,11 @@
  * it is unset, run only if this test can check it), 20, and -1, which
  * makes no collection full, with a free space divisor of 1, so that the
  * growth of the heap makes no collection due, then a percentage never
- * exceeded with a divisor of 3, so that the growth of the heap alone makes
- * collections full.  This test includes the collector source to set the
- * percentage and the bytes in use after the latest full collection, and to
- * read the bytes in use and the state of the heap-growth trigger.  Skipped
- * without the manual VDB mode.
+ * exceeded with an allocation volume of `GROWTH_VOLUME`, so that the
+ * growth of the heap alone makes collections full.  This test includes
+ * the collector source to set the percentage and the bytes in use after
+ * the latest full collection, and to read the bytes in use and the state
+ * of the heap-growth trigger.  Skipped without the manual VDB mode.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -113,6 +113,25 @@
  */
 #  define MIN_PCT 15
 #  define MAX_PCT 200
+
+/*
+ * The allocation volume between collections in the run where the growth
+ * of the heap makes collections full.  The test sets it as the minimum
+ * volume (`GC_set_min_bytes_allocd()`), with the free space divisor
+ * `GC_WORD_MAX`, which makes the estimate of the bytes to scan divided by
+ * the divisor 0, so the volume is the minimum wherever it is computed.
+ * In this test, which creates no thread, the estimate counts the stack in
+ * use where the volume is computed.  `on_event()` computes the volume in
+ * a frame below the one where the collector decides whether the next
+ * collection is full.  With a smaller divisor, the volume of `on_event()`
+ * exceeds the one of the collector by the size of the stack between the
+ * two frames divided by the divisor.  Where the heap in use has grown
+ * since the latest full collection by more than the volume of the
+ * collector and not more than the one of `on_event()`, the collector
+ * makes the next collection full, while `check_run()` requires a minor
+ * one.
+ */
+#  define GROWTH_VOLUME ((size_t)2 << 20)
 
 struct node {
   struct node *left;
@@ -380,6 +399,7 @@ main(void)
 {
   const char *str;
   int pct;
+  size_t old_min_bytes_allocd;
 
   GC_set_manual_vdb_allowed(1);
   GC_INIT();
@@ -412,8 +432,11 @@ main(void)
   }
   run(20, FALSE);
   run(-1, FALSE);
-  GC_set_free_space_divisor(3);
+  old_min_bytes_allocd = GC_get_min_bytes_allocd();
+  GC_set_free_space_divisor(GC_WORD_MAX);
+  GC_set_min_bytes_allocd(GROWTH_VOLUME);
   run(1000, TRUE);
+  GC_set_min_bytes_allocd(old_min_bytes_allocd);
   GC_set_free_space_divisor(1);
   GC_set_on_collection_event(0);
   printf("SUCCEEDED\n");
