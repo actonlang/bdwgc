@@ -11,7 +11,7 @@ jobs:
       thr:${{ matrix.threads }} shared:${{ matrix.shared_libs }}
       test:${{ matrix.target.build_testing || 'on' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.target.timeout_minutes || 20 }}
 
     strategy:
       # Deliver the feedback for all matrix combinations.
@@ -94,6 +94,7 @@ jobs:
             triple: sparc64-linux-gnu
             tc_provider: apt
             target_shared_libs: "off"
+            timeout_minutes: 60
           # Bootlin prebuilt toolchains:
           - arch: mips32
             triple: mips-linux
