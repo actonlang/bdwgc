@@ -94,7 +94,11 @@ jobs:
             triple: sparc64-linux-gnu
             tc_provider: apt
             target_shared_libs: "off"
-            timeout_minutes: 60
+            # finalboundtest and idleratetest take about 2000 s each under
+            # qemu-sparc64 on a slow runner, more than the default time limit
+            # of a test (DART_TESTING_TIMEOUT, 1500 s).
+            ctest_timeout: 3600
+            timeout_minutes: 100
           # Bootlin prebuilt toolchains:
           - arch: mips32
             triple: mips-linux
@@ -347,3 +351,5 @@ jobs:
         run: >
           ctest --build-config ${{ matrix.build_type }} --verbose --parallel
           --exclude-regex "${{ matrix.target.ctest_exclude || '^$' }}"
+          ${{ matrix.target.ctest_timeout
+              && format('--timeout {0}', matrix.target.ctest_timeout) || '' }}
