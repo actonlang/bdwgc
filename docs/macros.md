@@ -764,6 +764,21 @@ list is taken by an inline fast path.  It turns this speedup off.
 maximum number of heap blocks taken by a single refill of a thread-local free
 list (see `GC_set_tl_refill_max()`).  The default is 1.
 
+`THREAD_FREELISTS_KINDS=<n>` - Sets the number of the object kinds, from kind 0
+(`GC_I_PTRFREE`) up, which have thread-local free lists, in range
+2..`MAXOBJKINDS`.  The default is 3 if `ENABLE_DISCLAIM` is defined, otherwise
+2, i.e. the pointer-free and the normal kinds have them, and the uncollectible
+one with `ENABLE_DISCLAIM`.
+A kind made by `GC_new_kind()` is numbered after the predefined ones (from 4
+if `GC_ATOMIC_UNCOLLECTABLE` is defined, otherwise from 3), and
+`GC_malloc_kind()` allocates its objects from the thread-local free lists
+only if this value is bigger than its number, otherwise each object with the
+allocator lock held.  Every thread has free lists for each of these kinds,
+used or not.  A kind with a per-object descriptor in the type descriptor at
+a displacement bigger than a pointer (see `GC_DS_PER_OBJECT`) should not be
+among them, as the thread-local allocation does not record valid
+descriptors.  Has no effect unless `THREAD_LOCAL_ALLOC` is defined.
+
 `GC_ALLOCD_BYTES_PER_FINALIZER=<value>` - Sets the alternate default value of
 `GC_allocd_bytes_per_finalizer` variable.
 

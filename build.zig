@@ -107,6 +107,7 @@ pub fn build(b: *std.Build) void {
     const initial_mark_stack_size = b.option(u32, "initial_mark_stack_size", "Initial number of entries in the global mark stack, a power of two, 4096 at least (0 keeps the default of HBLKSIZE entries)") orelse 0;
     const tl_refill_max = b.option(u32, "tl_refill_max", "Maximum number of heap blocks taken by a single refill of a thread-local free list, in range 1..32 (unset keeps the default of 1)");
     const tiny_freelists = b.option(u32, "tiny_freelists", "Number of tiny (thread-local) free lists per kind, i.e. objects of up to this number minus one granules use them (0 keeps the default)") orelse 0;
+    const thread_freelists_kinds = b.option(u32, "thread_freelists_kinds", "Number of object kinds with thread-local free lists, the kinds from 0 up, in range 2..24 (0 keeps the default of 3 with enable_disclaim, else 2)") orelse 0;
     const disable_realloc_free = b.option(bool, "disable_realloc_free", "Leave a small collectable object moved by GC_realloc to the collector instead of freeing it") orelse false;
     const disable_thread_local_warmup = b.option(bool, "disable_thread_local_warmup", "Let a thread use its thread-local free list of each size from its first allocation of that size") orelse false;
     const enable_gc_assertions = b.option(bool, "enable_gc_assertions", "Enable collector-internal assertion checking") orelse false;
@@ -459,6 +460,19 @@ pub fn build(b: *std.Build) void {
         flags.append(b.allocator, b.fmt("-D GC_TINY_FREELISTS={d}", .{tiny_freelists})) catch unreachable;
     }
 
+    if (thread_freelists_kinds != 0) {
+        if (!enable_threads or !enable_thread_local_alloc) {
+            @panic("thread_freelists_kinds assumes thread-local allocation support");
+        }
+        // The value should be in range `NORMAL + 1` (the normal kind has
+        // thread-local free lists always) .. `MAXOBJKINDS` (24, see
+        // `gc_priv.h` file).
+        if (thread_freelists_kinds < 2 or thread_freelists_kinds > 24) {
+            @panic("thread_freelists_kinds should be in range 2..24 (or 0 for the default)");
+        }
+        flags.append(b.allocator, b.fmt("-D THREAD_FREELISTS_KINDS={d}", .{thread_freelists_kinds})) catch unreachable;
+    }
+
     if (tl_refill_max) |n| {
         // The value should be in range 1..`MAX_TL_REFILL_BLOCKS` (32, see
         // `mallocx.c` file).
@@ -806,6 +820,7 @@ pub fn build(b: *std.Build) void {
         .filename2 = if (t.abi == .msvc) "extra/msvc_dbg.c" else null,
         .sysLibName = if (linkage == .dynamic and t.abi == .msvc) "user32" else null,
     });
+    addTest(b, gc, test_step, flags, "clientkindtest", "tests/clientkind.c");
     addTest(b, gc, test_step, flags, "dbgfunctest", "tests/dbgfunc.c");
     addTest(b, gc, test_step, flags, "endpaddingtest", "tests/endpadding.c");
     // Likewise, `expandfailtest` includes the collector source.

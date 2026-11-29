@@ -58,6 +58,11 @@ cpucounttest_SOURCES = tests/cpucount.c
 cpucounttest_LDADD = $(nodist_libgc_la_OBJECTS) $(EXTRA_TEST_LIBS) \
                      @addobjs@ $(THREADDLLIBS) $(UNWINDLIBS) $(ATOMIC_OPS_LIBS)
 
+TESTS += clientkindtest$(EXEEXT)
+check_PROGRAMS += clientkindtest
+clientkindtest_SOURCES = tests/clientkind.c
+clientkindtest_LDADD = $(test_ldadd)
+
 TESTS += dbgfunctest$(EXEEXT)
 check_PROGRAMS += dbgfunctest
 dbgfunctest_SOURCES = tests/dbgfunc.c
@@ -480,6 +485,7 @@ check-without-test-driver: $(TESTS)
 	./allocbudgettest$(EXEEXT)
 	./chunkstarttest$(EXEEXT)
 	./cpucounttest$(EXEEXT)
+	./clientkindtest$(EXEEXT)
 	./dbgfunctest$(EXEEXT)
 	./endpaddingtest$(EXEEXT)
 	./expandfailtest$(EXEEXT)

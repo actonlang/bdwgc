@@ -153,6 +153,12 @@ option(enable_emscripten_asyncify "Use Emscripten asyncify feature" OFF)
 option(install_headers "Install header and pkg-config metadata files" ON)
 option(with_libatomic_ops "Use an external libatomic_ops" OFF)
 option(without_libatomic_ops "Use atomic_ops.h in libatomic_ops/src" OFF)
+# Customize by passing "-Dthread_freelists_kinds=<n>" in the command line.
+set(thread_freelists_kinds
+    0
+    CACHE STRING
+    "Number of object kinds with thread-local free lists, the kinds from 0 up, in range 2..24 (0 keeps the default of 3 with enable_disclaim, else 2)"
+)
 
 # Override the default build type to `RelWithDebInfo` (this instructs `cmake`
 # to pass `-O2 -g -DNDEBUG` options to the compiler by default).
@@ -367,6 +373,29 @@ if(enable_threads)
         list(APPEND GC_DEFINITIONS AO_NO_ASM_XADD AO_NO_ASM_XCHG)
     endif()
 endif(enable_threads)
+
+if(thread_freelists_kinds)
+    if(NOT (enable_threads AND enable_thread_local_alloc))
+        message(
+            FATAL_ERROR
+            "thread_freelists_kinds assumes thread-local allocation support"
+        )
+    endif()
+    # The value should be in range `NORMAL + 1` (the normal kind has
+    # thread-local free lists always) .. `MAXOBJKINDS` (24, see `gc_priv.h`
+    # file).
+    if(
+        NOT thread_freelists_kinds MATCHES "^[0-9]+$"
+        OR thread_freelists_kinds LESS 2
+        OR thread_freelists_kinds GREATER 24
+    )
+        message(
+            FATAL_ERROR
+            "thread_freelists_kinds should be in range 2..24 (or 0 for the default)"
+        )
+    endif()
+    list(APPEND GC_DEFINITIONS THREAD_FREELISTS_KINDS=${thread_freelists_kinds})
+endif()
 
 # Check whether `-lrt` linker option is needed to use `clock_gettime`.
 if(NOT NEED_LIB_RT)
@@ -1135,6 +1164,10 @@ if(BUILD_TESTING)
         PRIVATE gc_build_flags ${ATOMIC_OPS_LIBS_CMAKE} ${THREADDLLIBS_LIST}
     )
     add_test(NAME cpucounttest COMMAND cpucounttest)
+
+    add_executable(clientkindtest tests/clientkind.c ${NODIST_SRC})
+    target_link_libraries(clientkindtest PRIVATE gc gc_build_flags)
+    add_test(NAME clientkindtest COMMAND clientkindtest)
 
     add_executable(dbgfunctest tests/dbgfunc.c ${NODIST_SRC})
     target_link_libraries(dbgfunctest PRIVATE gc gc_build_flags)

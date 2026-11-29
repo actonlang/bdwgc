@@ -1261,6 +1261,32 @@ AS_IF([test x$use_thread_local_alloc != xno],
       [AC_DEFINE(THREAD_LOCAL_ALLOC)])
 AM_CONDITIONAL(THREAD_LOCAL_ALLOC, test x$use_thread_local_alloc != xno)
 
+AC_ARG_ENABLE(thread-freelists-kinds,
+    [AS_HELP_STRING([--enable-thread-freelists-kinds=N],
+                    [give the object kinds 0 to N-1 thread-local free lists
+                     (N in range 2..24, default: 3 with the alternative
+                     finalization interface, else 2)])])
+if test -n "${enable_thread_freelists_kinds}" \
+        -a "${enable_thread_freelists_kinds}" != no; then
+  if test x$use_thread_local_alloc = xno; then
+    AC_MSG_ERROR(
+        [--enable-thread-freelists-kinds requires thread-local allocation])
+  fi
+  dnl The normal kind (1) has thread-local free lists always, and there
+  dnl are `MAXOBJKINDS` (24, see `gc_priv.h` file) kinds at most.
+  case "${enable_thread_freelists_kinds}" in
+    [[2-9]] | 1[[0-9]] | 2[[0-4]])
+      ;;
+    *)
+      AC_MSG_ERROR([--enable-thread-freelists-kinds should be in range 2..24])
+      ;;
+  esac
+  AC_DEFINE_UNQUOTED([THREAD_FREELISTS_KINDS],
+      [${enable_thread_freelists_kinds}],
+      [Number of the object kinds, from kind 0 up, with thread-local free
+       lists.])
+fi
+
 AC_ARG_ENABLE(handle-fork,
     [AS_HELP_STRING([--enable-handle-fork[=yes|no|auto|manual]],
         [attempt to ensure a usable collector after fork() in multi-threaded
