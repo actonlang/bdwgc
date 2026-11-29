@@ -1494,45 +1494,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
                                         mark_stack_limit, ENV(descr));
         continue;
       case GC_DS_PER_OBJECT:
-        if (!(descr & SIGNB)) {
-          /* Descriptor is in the object. */
-          descr = *(word *)(current_p + descr - GC_DS_PER_OBJECT);
-        } else {
-          /*
-           * Descriptor is in the type descriptor pointed to by the first
-           * "pointer-sized" word of the object.
-           */
-          ptr_t type_descr = *(ptr_t *)current_p;
-
-          /*
-           * `type_descr` is either a valid pointer to the descriptor
-           * structure, or this object was on a free list.
-           * If it was anything but the last object on the free list,
-           * we will misinterpret the next object on the free list as
-           * the type descriptor, and get a zero GC descriptor, which
-           * is ideal.  Unfortunately, we need to check for the last
-           * object case explicitly.
-           */
-          if (UNLIKELY(NULL == type_descr)) {
-            mark_stack_top--;
-            continue;
-          }
-          if (IS_INDIR_PER_OBJ_DESCR(descr)) {
-            /* Use the bitmap to check if the object is on a free list. */
-            hdr *hhdr;
-            size_t bit_no = GC_get_hhdr_mark_bit_no(&hhdr, current_p);
-            const valid_ds_bitmap_t *bitmap = hhdr->hb_valid_ds_bitmap;
-
-            if (bitmap != NULL
-                && UNLIKELY(!hdr_valid_ds_mark(bitmap, bit_no))) {
-              mark_stack_top--;
-              continue;
-            }
-          }
-          descr = *(word *)(type_descr
-                            - ((GC_signed_word)descr
-                               + (GC_INDIR_PER_OBJ_BIAS - GC_DS_PER_OBJECT)));
-        }
+        descr = GC_per_object_descr(current_p, descr);
         if (0 == descr) {
           /*
            * Can happen either because we generated a zero GC descriptor

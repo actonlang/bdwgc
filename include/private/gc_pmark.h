@@ -142,6 +142,56 @@ GC_ms_push_obj_hdr(ptr_t obj, const hdr *hhdr, mse *mark_stack_top,
 }
 
 /*
+ * Return the real descriptor of the object `p` whose descriptor is the
+ * per-object one `descr` (see `GC_DS_PER_OBJECT` in `gc_mark.h`): the
+ * word of the object at the displacement that `descr` gives or, if
+ * `descr` is negative, the word of the type descriptor pointed to by the
+ * first "pointer-sized" word of the object.  Return zero if there is
+ * nothing to scan: the first word is `NULL`, or the bitmap of the valid
+ * descriptors of the block tells that the object is on a free list.
+ * The result may be a per-object descriptor again.  The marker and the
+ * write-barrier checker both resolve the descriptors by this, so that
+ * the checker checks the words that the marker scans.
+ */
+GC_INLINE word
+GC_per_object_descr(ptr_t p, word descr)
+{
+  ptr_t type_descr;
+
+  GC_ASSERT((descr & GC_DS_TAGS) == GC_DS_PER_OBJECT);
+  if (!(descr & SIGNB)) {
+    /* Descriptor is in the object. */
+    return *(word *)(p + descr - GC_DS_PER_OBJECT);
+  }
+
+  /*
+   * `type_descr` is either a valid pointer to the descriptor structure,
+   * or this object was on a free list.  If it was anything but the last
+   * object on the free list, we will misinterpret the next object on the
+   * free list as the type descriptor, and get a zero GC descriptor, which
+   * is ideal.  Unfortunately, we need to check for the last object case
+   * explicitly.
+   */
+  type_descr = *(ptr_t *)p;
+  if (UNLIKELY(NULL == type_descr))
+    return 0;
+  if (IS_INDIR_PER_OBJ_DESCR(descr)) {
+    /* Use the bitmap to check if the object is on a free list. */
+    const struct hblk *h = HBLKPTR(p);
+    const hdr *hhdr = HDR(h);
+    const valid_ds_bitmap_t *bitmap = hhdr->hb_valid_ds_bitmap;
+
+    if (bitmap != NULL
+        && UNLIKELY(!hdr_valid_ds_mark(
+            bitmap, MARK_BIT_NO((size_t)(p - (ptr_t)h), hhdr->hb_sz))))
+      return 0;
+  }
+  return *(word *)(type_descr
+                   - ((GC_signed_word)descr
+                      + (GC_INDIR_PER_OBJ_BIAS - GC_DS_PER_OBJECT)));
+}
+
+/*
  * Push the contents of `current` onto the mark stack if it is a valid
  * pointer to a currently unmarked object.  Mark it.
  */
