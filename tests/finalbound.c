@@ -79,7 +79,8 @@
  * until a final mark at `MAX_SLICE_LIMITS` times the time limit (the bound)
  * is abandoned.  The steps do not mark from the roots, thus every final mark
  * has the latest list to mark, which takes longer than the bound, and the
- * need of the next final mark doubles with each one abandoned.  The part
+ * need of the next final mark doubles with each one abandoned.  The client
+ * clears the links of every list it drops (see `clear_list()`).  The part
  * runs three times.  In each, a final mark may run without a time limit
  * outside one stop only after `MAX_ABANDONED_AT_BOUND` final marks abandoned
  * at the bound, or with nothing allocated since the latest of them.  At most
@@ -574,6 +575,30 @@ on_bound_event(GC_EventType e)
   }
 }
 
+/*
+ * Clear the links of the list from `head`, which the client drops, so that
+ * a stale pointer to one of its nodes keeps no other node reachable.  Where
+ * the heap covers much of the address space, as on 32-bit targets, words
+ * that are not pointers often point into it (e.g. the nanoseconds of a time
+ * in the static data of the collector, or text left in a stack slot), and
+ * the full collection that starts a run of the last part would find lists
+ * of the runs before reachable.  The next collection marks them in steps,
+ * between which the client allocates more as the live data grows.  Where
+ * the marking is slow, as under qemu-user, the heap then grows to the heap
+ * cap, where the collection completes its marking in one stop.  A store of
+ * `NULL` adds no reference, thus it needs no write barrier.
+ */
+static void
+clear_list(struct list_node *head)
+{
+  while (head != NULL) {
+    struct list_node *next = head->next;
+
+    head->next = NULL;
+    head = next;
+  }
+}
+
 /* Link a new list to the root, allocated with the collections disabled. */
 static void
 new_list(void)
@@ -591,6 +616,7 @@ new_list(void)
     GC_PTR_STORE_AND_DIRTY(&n->next, head);
     head = n;
   }
+  clear_list(list);
   list = head;
   GC_enable();
 }
@@ -730,6 +756,7 @@ run_bound_part(int mode)
     }
   }
   GC_set_on_collection_event(0);
+  clear_list(list);
   list = NULL;
   printf("Last part%s: %lu collections, %lu final marks, %lu abandoned,"
          " %lu at the bound (%lu abandoned), %lu without a time limit after"
