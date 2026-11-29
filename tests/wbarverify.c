@@ -42,7 +42,9 @@
  * objects, holds no missed store (`revived`).  The addresses of young
  * objects in integer words of objects of a kind whose descriptor is per
  * object, in the type that the first word of an object points to, are no
- * stores (`per-object-int`).  With an
+ * stores (`per-object-int`), nor are they while threads rebuild trees of
+ * such objects during collections marked in world-stopped steps
+ * (`per-object-slices`).  With an
  * argument, one case runs; the cases `lost`, `missed`, `missed-next`,
  * `kind-unflagged`, `large-missed`, `large-missed-next`, `missed-abandoned`,
  * `per-object-lost`, `per-object-wide-lost` and `final-lost` store without
@@ -1698,6 +1700,201 @@ case_free_final(void)
 }
 
 /*
+ * The objects of the per-object kind under the marking in steps
+ * (`per-object-slices`): threads (one without pthreads) each keep a tree
+ * of nodes of the kind and, round after round, replace a random subtree by
+ * a new one, store a pointer into the old subtree into a static root array
+ * (where a later round overwrites it), and allocate nodes which nothing
+ * refers to, an eighth of which they free explicitly.  A new subtree is
+ * filled without a barrier, as its nodes are new, and stored into the
+ * tree with one.  An integer word of each node of a tree holds the address
+ * of a node which nothing refers to.  The collections are marked in steps
+ * of 10 microseconds (where the parallel marker is built), which leave
+ * entries of nodes on the mark stack while the threads allocate from the
+ * free lists of the kind (thread-local ones if `THREAD_FREELISTS_KINDS`
+ * covers the kind), free nodes and overwrite the pointers of the root
+ * array.  Where the clock of the collector counts milliseconds, as on
+ * Windows, a step runs until the clock advances, mostly to the end of the
+ * marking.  Unlike `alloc`, the case runs there too, as none of its checks
+ * needs a step that ends before the marking does: it then checks the kind
+ * under world-stopped marks, as in builds without the parallel marker.
+ * After `PO_SLICES_COLLECTIONS` collections every tree must be intact, and
+ * the checker must have reported nothing.
+ */
+struct po_node {
+  const struct po_type *type;
+  GC_word key;
+  struct po_node *left;
+  struct po_node *right;
+  GC_word check;
+  GC_word addr;
+};
+
+static struct po_type po_node_type
+    = { GC_SIZEOF_IN_PTRS(struct po_node),
+        0,
+        GC_OFFSETOF_IN_PTRS(struct po_node, left),
+        GC_OFFSETOF_IN_PTRS(struct po_node, key),
+        GC_OFFSETOF_IN_PTRS(struct po_node, addr),
+        GC_OFFSETOF_IN_PTRS(struct po_node, right) };
+
+/* The levels of a tree below its root. */
+#  define PO_SLICES_DEPTH 9
+
+#  define PO_SLICES_STALE 256
+#  define PO_SLICES_GARBAGE 16
+#  define PO_SLICES_COLLECTIONS 5
+#  ifdef GC_PTHREADS
+#    define PO_SLICES_THREADS 4
+#  endif
+
+/*
+ * The memory limit while the case runs.  Without an allocation budget,
+ * the heap cap is the live data plus half of the distance from it to the
+ * heap ceiling, several GiB on a runner, and until the bytes in use
+ * approach it the steps leave the threads at least half of the time.  The
+ * threads allocate faster than the steps mark, more so where they share
+ * one or two CPUs, as when other tests run at the same time, and the heap
+ * grows from one collection to the next toward the cap.  A memory limit
+ * of 256 MiB keeps the cap at about 100 MiB.
+ */
+#  define PO_SLICES_MEMORY_LIMIT ((GC_word)256 << 20)
+
+static void *volatile g_po_stale[PO_SLICES_STALE];
+
+/* The collections completed when the stress starts. */
+static GC_word g_po_gc0;
+
+static GC_word
+po_rand(GC_word *s)
+{
+  *s ^= *s << 13;
+  *s ^= *s >> 7;
+  *s ^= *s << 17;
+  return *s;
+}
+
+static struct po_node *
+po_new_node(GC_word *key)
+{
+  struct po_node *n
+      = (struct po_node *)GC_malloc_kind(sizeof(struct po_node), g_po_kind);
+
+  CHECK(n != NULL);
+  n->type = &po_node_type;
+  n->key = (*key)++;
+  n->check = ~n->key;
+  return n;
+}
+
+/* A new tree of `depth` levels below its root. */
+static struct po_node *
+po_make_tree(int depth, GC_word *key)
+{
+  struct po_node *n = po_new_node(key);
+
+  n->addr = (GC_word)(GC_uintptr_t)po_new_node(key);
+  if (depth > 0) {
+    n->left = po_make_tree(depth - 1, key); /*< no barrier: a new object */
+    n->right = po_make_tree(depth - 1, key);
+  }
+  return n;
+}
+
+static void
+po_check_tree(const struct po_node *n, int depth)
+{
+  CHECK(n->type == &po_node_type && n->check == ~n->key);
+  if (depth > 0) {
+    CHECK(n->left != NULL && n->right != NULL);
+    po_check_tree(n->left, depth - 1);
+    po_check_tree(n->right, depth - 1);
+  } else {
+    CHECK(NULL == n->left && NULL == n->right);
+  }
+}
+
+static void
+po_slices_round(struct po_node *root, GC_word *s, GC_word *key)
+{
+  struct po_node *n = root;
+  struct po_node *old, *fresh;
+  int depth = PO_SLICES_DEPTH;
+  int i;
+
+  while (depth > 2 && (po_rand(s) & 3) != 0) {
+    n = (po_rand(s) & 1) != 0 ? n->left : n->right;
+    depth--;
+  }
+  old = n->left;
+  fresh = po_make_tree(depth - 1, key);
+  g_po_stale[po_rand(s) % PO_SLICES_STALE]
+      = (po_rand(s) & 1) != 0 ? (void *)old : (void *)old->right;
+  n->left = fresh;
+  GC_END_STUBBORN_CHANGE(&n->left);
+  GC_reachable_here(fresh);
+  for (i = 0; i < PO_SLICES_GARBAGE; i++) {
+    struct po_node *g = po_new_node(key);
+
+    if ((i & 7) == 0)
+      GC_free(g);
+  }
+}
+
+static void *
+po_slices_worker(void *arg)
+{
+  GC_word s = (GC_word)0x2545f491UL * ((GC_word)(GC_uintptr_t)arg + 1);
+  GC_word key = 0;
+  struct po_node *volatile root = po_make_tree(PO_SLICES_DEPTH, &key);
+  unsigned long rounds;
+
+  for (rounds = 0; gc_no() - g_po_gc0 < PO_SLICES_COLLECTIONS; rounds++) {
+    CHECK(rounds < 100000000UL);
+    po_slices_round(root, &s, &key);
+    if ((rounds & 63) == 0)
+      po_check_tree(root, PO_SLICES_DEPTH);
+  }
+  po_check_tree(root, PO_SLICES_DEPTH);
+  return arg;
+}
+
+static int
+case_po_slices(void)
+{
+  GC_word stops = g_stops;
+  GC_word memory_limit = GC_get_memory_limit();
+#  ifdef GC_PTHREADS
+  pthread_t t[PO_SLICES_THREADS];
+  int i;
+#  endif
+
+  g_po_gc0 = gc_no();
+  GC_set_memory_limit(PO_SLICES_MEMORY_LIMIT);
+  set_limit_us(10);
+#  ifdef GC_PTHREADS
+  for (i = 0; i < PO_SLICES_THREADS; i++) {
+    CHECK(0
+          == pthread_create(&t[i], NULL, po_slices_worker,
+                            (void *)(GC_uintptr_t)i));
+  }
+  for (i = 0; i < PO_SLICES_THREADS; i++)
+    CHECK(0 == pthread_join(t[i], NULL));
+#  else
+  (void)po_slices_worker(NULL);
+#  endif
+  finish_sliced();
+  GC_set_memory_limit(memory_limit);
+  printf("per-object-slices: %lu collections, %lu world stops\n",
+         (unsigned long)(gc_no() - g_po_gc0),
+         (unsigned long)(g_stops - stops));
+  memset((void *)g_po_stale, 0, sizeof(g_po_stale));
+  collect();
+  report("per-object-slices");
+  return errors() == 0;
+}
+
+/*
  * Large objects: a pass over the dirty blocks pushes only their dirty
  * blocks.  `large-barrier` stores into a far block of an old one and sets
  * the bit of that block, as the inline barrier does; `large-stubborn`
@@ -2367,6 +2564,7 @@ static const struct test_case cases[] = {
   { "stale", case_stale, 1 },
   { "revived", case_revived, 1 },
   { "per-object-int", case_po_int, 1 },
+  { "per-object-slices", case_po_slices, 1 },
   { "kind-unflagged", case_kind_unflagged, 0 },
   { "lost", case_lost, 0 },
   { "missed", case_missed, 0 },
@@ -2407,8 +2605,10 @@ main(int argc, char **argv)
   g_po_kind = (int)GC_new_kind(GC_new_free_list(), PER_OBJECT_DESCR, 0, 1);
   describe_po(&po_narrow);
   describe_po(&po_wide);
+  describe_po(&po_node_type);
   CHECK((po_narrow.descr & GC_DS_TAGS) == GC_DS_BITMAP);
   CHECK((po_wide.descr & GC_DS_TAGS) == GC_DS_PROC);
+  CHECK((po_node_type.descr & GC_DS_TAGS) == GC_DS_BITMAP);
   GC_enable_incremental();
   if ((GC_get_actual_vdb() & GC_VDB_MANUAL) == 0) {
     printf("The manual VDB mode is unavailable, test skipped\n");
