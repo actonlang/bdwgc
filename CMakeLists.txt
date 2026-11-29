@@ -1246,6 +1246,20 @@ if(BUILD_TESTING)
     target_link_libraries(middletest PRIVATE gc gc_build_flags)
     add_test(NAME middletest COMMAND middletest)
 
+    # Likewise, the test includes the collector source.
+    add_executable(overflowrescantest tests/overflowrescan.c ${NODIST_SRC})
+    if(MSVC)
+        target_sources(overflowrescantest PRIVATE extra/msvc_dbg.c)
+    endif()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(sparc.*|SPARC.*)")
+        target_sources(overflowrescantest PRIVATE sparc_mach_dep.S)
+    endif()
+    target_link_libraries(
+        overflowrescantest
+        PRIVATE gc_build_flags ${ATOMIC_OPS_LIBS_CMAKE} ${THREADDLLIBS_LIST}
+    )
+    add_test(NAME overflowrescantest COMMAND overflowrescantest)
+
     add_executable(realloctest tests/realloc.c ${NODIST_SRC})
     target_link_libraries(realloctest PRIVATE gc gc_build_flags)
     add_test(NAME realloctest COMMAND realloctest)

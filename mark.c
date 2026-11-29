@@ -4005,12 +4005,15 @@ GC_push_marked(struct hblk *h, const hdr *hhdr)
 #ifdef USE_PUSH_MARKED_ACCELERATORS
   /*
    * The accelerated paths below ignore `hb_descr` and just scan every word
-   * of the object conservatively.  That is a safe superset for length and
-   * bitmap descriptors, but not for a mark procedure: it may derive referents
-   * that are not stored as plain aligned pointers.  Force such blocks down
-   * the general path which honors the descriptor.
+   * of the object conservatively, which is what the marker scans only if
+   * the descriptor is the length of the object.  Force the other blocks
+   * down the general path which honors the descriptor: a mark procedure
+   * may derive referents that are not stored as plain aligned pointers,
+   * and the words which a bitmap or a per-object descriptor leaves out,
+   * e.g. integers, must keep nothing alive here either (after a mark stack
+   * overflow, for instance).
    */
-  switch (UNLIKELY((hhdr->hb_descr & GC_DS_TAGS) == GC_DS_PROC)
+  switch (UNLIKELY(hhdr->hb_descr != (sz | GC_DS_LENGTH))
               ? 0
               : BYTES_TO_GRANULES(sz))
 #endif
