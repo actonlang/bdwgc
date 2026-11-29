@@ -4460,10 +4460,12 @@ GC_INNER void GC_wbar_after_start_world(GC_bool completed);
  * The totals of the write-barrier checker, for the tests: the reports of
  * lost and of missed stores that stand, the deferred candidates whose
  * block was dirty at the next read, the checked reads, the stale reports,
- * and the reports waiting for a full collection.
+ * the reports waiting for a full collection, and the marked objects not
+ * checked by the checked reads, as their descriptor is a mark procedure
+ * that the checker cannot follow.
  */
 struct GC_wbar_totals_s {
-  word lost, missed, window, checks, stale, pending;
+  word lost, missed, window, checks, stale, pending, unchecked;
 };
 GC_API_PRIV void GC_CALL GC_get_wbar_verify_totals(struct GC_wbar_totals_s *);
 #  endif

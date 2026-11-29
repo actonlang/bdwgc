@@ -39,19 +39,26 @@
  * (`large-uncoll`).  A report whose object was freed before the full
  * collection that checks it is stale (`stale`).  A dead object marked
  * again by a conservative reference, whose old pointers now point to new
- * objects, holds no missed store (`revived`).  With an
+ * objects, holds no missed store (`revived`).  The addresses of young
+ * objects in integer words of objects of a kind whose descriptor is per
+ * object, in the type that the first word of an object points to, are no
+ * stores (`per-object-int`).  With an
  * argument, one case runs; the cases `lost`, `missed`, `missed-next`,
- * `kind-unflagged`, `large-missed`, `large-missed-next`, `missed-abandoned`
- * and `final-lost` store without a barrier and must be reported (as lost, as
- * missed, as missed at the next collection, as lost, as lost in a clean
- * block of a large object whose first block is dirty, as missed at the next
- * collection in such a block, as missed at the read of a first world-stopped
- * mark that the stop function abandons, and as lost at the final read of
- * a collection marked in steps), after which the full collection that
- * confirms the report makes the process exit with status 70.  So must the
- * case `lost-exit`, in which `exit()` is called while the report is printed,
+ * `kind-unflagged`, `large-missed`, `large-missed-next`, `missed-abandoned`,
+ * `per-object-lost`, `per-object-wide-lost` and `final-lost` store without
+ * a barrier and must be reported (as lost, as missed, as missed at the next
+ * collection, as lost, as lost in a clean block of a large object whose
+ * first block is dirty, as missed at the next collection in such a block, as
+ * missed at the read of a first world-stopped mark that the stop function
+ * abandons, as lost from the pointer words of objects of the kind with
+ * a descriptor per object, twice, the second time from words beyond those
+ * of a bitmap descriptor, and as lost at the final read of a collection
+ * marked in steps), after which the full collection that confirms the
+ * report makes the process exit with status 70.  So must the case
+ * `lost-exit`, in which `exit()` is called while the report is printed,
  * and the case `lost-at-exit`, whose report the full collection at exit
- * confirms.  Skipped unless the manual VDB mode is built, and if
+ * confirms.  A run that returns fails if the checker could not check some
+ * marked object.  Skipped unless the manual VDB mode is built, and if
  * `NO_INCREMENTAL` is defined.
  */
 
@@ -63,6 +70,9 @@
 #define NOT_GCBUILD
 #include "private/gc_priv.h"
 
+#include "gc/gc_typed.h"
+
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -107,6 +117,35 @@ struct old {
   void *pad[123];
   struct young *last;
 };
+
+/*
+ * The type of the objects of a kind whose descriptor is per object (see
+ * `PER_OBJECT_DESCR` below): the size of an object, in words, and the
+ * descriptor, which the collector reads at the second word of the type
+ * that the first word of the object points to.  The cases store young
+ * objects into the pointer words `p` and `last` of an object, as into
+ * those of `struct old`, and the addresses of young objects into the
+ * integer words `n` and `m`.
+ */
+struct po_type {
+  size_t nwords;
+  GC_word descr;
+  size_t p, n, m, last;
+};
+
+/* The size of the longest type, in words. */
+#  define PO_MAX_WORDS 70
+
+/*
+ * The types of the cases, described by `describe_po()`: one whose
+ * descriptor is a bitmap, and one whose pointer words lie beyond the
+ * words that a bitmap descriptor covers.
+ */
+static struct po_type po_narrow = { 5, 0, 1, 2, 3, 4 };
+static struct po_type po_wide = { PO_MAX_WORDS, 0, 66, 64, 65, 69 };
+
+/* The kind, made right after `GC_INIT()`. */
+static int g_po_kind = -1;
 
 static void *volatile g_old;
 static void *volatile g_young;
@@ -210,15 +249,42 @@ make_old(void)
   g_old = new_old();
 }
 
+/*
+ * The pointer words of the old object that the cases store into: those
+ * of the type of the object if it is of the per-object kind, else those
+ * of `struct old`.
+ */
+static struct young **
+old_p(void)
+{
+  if (GC_get_kind_and_size((void *)g_old, NULL) == g_po_kind) {
+    const struct po_type *t = *(const struct po_type *const *)g_old;
+
+    return (struct young **)((GC_word *)g_old + t->p);
+  }
+  return &((struct old *)g_old)->p;
+}
+
+static struct young **
+old_last(void)
+{
+  if (GC_get_kind_and_size((void *)g_old, NULL) == g_po_kind) {
+    const struct po_type *t = *(const struct po_type *const *)g_old;
+
+    return (struct young **)((GC_word *)g_old + t->last);
+  }
+  return &((struct old *)g_old)->last;
+}
+
 static GC_ATTR_NOINLINE void
 store_young(int barrier, int keep)
 {
-  struct old *o = (struct old *)g_old;
+  struct young **p = old_p();
   struct young *y = new_young();
 
-  o->p = y;
+  *p = y;
   if (barrier) {
-    GC_END_STUBBORN_CHANGE(&o->p);
+    GC_END_STUBBORN_CHANGE(p);
     GC_reachable_here(y);
   } else {
     /*
@@ -233,20 +299,20 @@ store_young(int barrier, int keep)
      * `expect_kept()`).
      */
     y->pad[0] = new_young();
-    o->last = new_young();
+    *old_last() = new_young();
   }
   if (keep) {
     g_young = y;
-    g_young_last = o->last;
+    g_young_last = *old_last();
   }
 }
 
 static GC_ATTR_NOINLINE int
 old_intact(void)
 {
-  struct old *o = (struct old *)g_old;
+  const struct young *p = *old_p();
 
-  return o->p != NULL && o->p->magic == MAGIC;
+  return p != NULL && p->magic == MAGIC;
 }
 
 /* The totals before the current case. */
@@ -262,6 +328,7 @@ totals(struct GC_wbar_totals_s *t)
   t->window -= base.window;
   t->checks -= base.checks;
   t->stale -= base.stale;
+  t->unchecked -= base.unchecked;
 }
 
 /*
@@ -320,6 +387,16 @@ pending(void)
   return t.pending;
 }
 
+/* The marked objects that the checker could not check, of every case. */
+static GC_word
+unchecked(void)
+{
+  struct GC_wbar_totals_s t;
+
+  GC_get_wbar_verify_totals(&t);
+  return t.unchecked;
+}
+
 static void
 report(const char *name)
 {
@@ -327,10 +404,11 @@ report(const char *name)
 
   confirm();
   totals(&t);
-  printf("%s: checks=%lu lost=%lu missed=%lu window=%lu stale=%lu\n", name,
-         (unsigned long)t.checks, (unsigned long)t.lost,
+  printf("%s: checks=%lu lost=%lu missed=%lu window=%lu stale=%lu"
+         " unchecked=%lu\n",
+         name, (unsigned long)t.checks, (unsigned long)t.lost,
          (unsigned long)t.missed, (unsigned long)t.window,
-         (unsigned long)t.stale);
+         (unsigned long)t.stale, (unsigned long)t.unchecked);
 }
 
 /* Make an old object, marked by two minor collections. */
@@ -444,7 +522,7 @@ drop_old(void)
 {
   GC_word w = windows();
 
-  expect_kept(((const struct old *)g_old)->p);
+  expect_kept(*old_p());
   GC_END_STUBBORN_CHANGE(g_old);
   collect();
   expect_window(w);
@@ -916,6 +994,126 @@ case_kind_unflagged(void)
   }
   report("kind-unflagged");
   return 0;
+}
+
+/*
+ * The descriptor of the kind with a descriptor per object: the second
+ * word of the type of the object, which the first word of the object
+ * points to, as the kind of `GC_gcj_malloc()` has it.  The first word of
+ * a free object is the link to the next free object, whose second word is
+ * cleared, thus nothing of a free object is scanned.
+ */
+#  define PER_OBJECT_DESCR                                       \
+    (((GC_word)(-(GC_signed_word)offsetof(struct po_type, descr) \
+                - GC_INDIR_PER_OBJ_BIAS))                        \
+     | GC_DS_PER_OBJECT)
+
+/* Set the descriptor of `t`, for its pointer words. */
+static void
+describe_po(struct po_type *t)
+{
+  GC_word bm[(PO_MAX_WORDS + GC_WORDSZ - 1) / GC_WORDSZ];
+
+  CHECK(t->nwords <= PO_MAX_WORDS);
+  memset(bm, 0, sizeof(bm));
+  GC_set_bit(bm, t->p);
+  GC_set_bit(bm, t->last);
+  t->descr = GC_make_descriptor(bm, t->nwords);
+}
+
+/* An old object of the per-object kind, of type `t`, as `new_old()`. */
+static GC_ATTR_NOINLINE void
+make_po_old(const struct po_type *t)
+{
+  void *o = GC_generic_malloc(t->nwords * sizeof(GC_word), g_po_kind);
+
+  CHECK(o != NULL);
+  memset(o, 0, t->nwords * sizeof(GC_word));
+  *(const struct po_type **)o = t;
+  g_old = o;
+}
+
+static void
+setup_po_old(const struct po_type *t)
+{
+  make_po_old(t);
+  clear_stack();
+  collect();
+  collect();
+}
+
+/*
+ * The objects of the per-object kind: the checker checks the words that
+ * the descriptor of the type of an object names, also those beyond the
+ * words of a bitmap descriptor (`po_wide`), and no other word.
+ * `per-object-int` stores the addresses of two young objects into
+ * integer words of an old object, without a barrier, once its block is
+ * clean: one young object is kept alive by a static root, the other one
+ * by nothing.  Into a pointer word, the first store would be reported as
+ * missed and the second one as lost.  In an integer word, neither must be
+ * reported.  The cases `per-object-lost` and `per-object-wide-lost` store
+ * into pointer words without a barrier, as `lost` does, which must be
+ * reported as lost (in `po_wide` from words beyond the bitmap).
+ */
+static GC_ATTR_NOINLINE void
+store_young_addresses(void)
+{
+  const struct po_type *t = *(const struct po_type *const *)g_old;
+  GC_word *o = (GC_word *)g_old;
+  struct young *y = new_young();
+
+  g_young = y;
+  o[t->n] = (GC_word)(GC_uintptr_t)y;
+  o[t->m] = (GC_word)(GC_uintptr_t)new_young();
+}
+
+static int
+case_po_int(void)
+{
+  static const struct po_type *const types[] = { &po_narrow, &po_wide };
+  size_t k;
+  int i;
+
+  for (k = 0; k < sizeof(types) / sizeof(types[0]); k++) {
+    setup_po_old(types[k]);
+    clean_block(g_old);
+    store_young_addresses();
+    clear_stack();
+    for (i = 0; i < 3; i++)
+      collect_minor();
+  }
+  g_young = NULL;
+  report("per-object-int");
+  return errors() == 0;
+}
+
+static int
+po_lost(const struct po_type *t, const char *name)
+{
+  int round;
+
+  for (round = 0; round < N_ROUNDS; round++) {
+    setup_po_old(t);
+    clean_block(g_old);
+    store_young(0, 0);
+    clear_stack();
+    collect_minor();
+    drop_old();
+  }
+  report(name);
+  return 0;
+}
+
+static int
+case_po_lost(void)
+{
+  return po_lost(&po_narrow, "per-object-lost");
+}
+
+static int
+case_po_wide_lost(void)
+{
+  return po_lost(&po_wide, "per-object-wide-lost");
 }
 
 /*
@@ -2168,6 +2366,7 @@ static const struct test_case cases[] = {
   { "large-uncoll", case_large_uncoll, 1 },
   { "stale", case_stale, 1 },
   { "revived", case_revived, 1 },
+  { "per-object-int", case_po_int, 1 },
   { "kind-unflagged", case_kind_unflagged, 0 },
   { "lost", case_lost, 0 },
   { "missed", case_missed, 0 },
@@ -2177,6 +2376,8 @@ static const struct test_case cases[] = {
   { "large-missed", case_large_missed, 0 },
   { "large-missed-next", case_large_missed_next, 0 },
   { "missed-abandoned", case_missed_abandoned, 0 },
+  { "per-object-lost", case_po_lost, 0 },
+  { "per-object-wide-lost", case_po_wide_lost, 0 },
   { "final-lost", case_final_lost, 0 },
 };
 
@@ -2202,6 +2403,12 @@ main(int argc, char **argv)
    */
   GC_set_no_thread_local_warmup(1);
   GC_INIT();
+  /* The first kind after the predefined ones, before the typed ones. */
+  g_po_kind = (int)GC_new_kind(GC_new_free_list(), PER_OBJECT_DESCR, 0, 1);
+  describe_po(&po_narrow);
+  describe_po(&po_wide);
+  CHECK((po_narrow.descr & GC_DS_TAGS) == GC_DS_BITMAP);
+  CHECK((po_wide.descr & GC_DS_TAGS) == GC_DS_PROC);
   GC_enable_incremental();
   if ((GC_get_actual_vdb() & GC_VDB_MANUAL) == 0) {
     printf("The manual VDB mode is unavailable, test skipped\n");
@@ -2234,6 +2441,11 @@ main(int argc, char **argv)
   if (argc >= 2 && i == N_CASES) {
     fprintf(stderr, "unknown case %s\n", argv[1]);
     return 2;
+  }
+  if (unchecked() != 0) {
+    fprintf(stderr, "The checker could not check %lu marked objects\n",
+            (unsigned long)unchecked());
+    ok = 0;
   }
   return ok ? 0 : 1;
 }

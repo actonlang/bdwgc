@@ -22,8 +22,9 @@
  * the final world-stopped marks of every collection marked in slices.
  * Every marked object has been scanned then.  Right after the dirty bits
  * are read, it scans every marked object of every pointer block that the
- * collection will not rescan, and records each word which points to an
- * unmarked heap object (a candidate).  The root push of the same mark
+ * collection will not rescan, the words of it that the marker scans, and
+ * records each word which points to an unmarked heap object
+ * (a candidate).  The root push of the same mark
  * (which comes before the mark can be abandoned) flags the candidates
  * whose target a thread stack or register references.  If the marking
  * completes in the same mark, a candidate whose target is still unmarked
@@ -277,6 +278,11 @@ static GC_VAR_ATTR struct wbar_cand *cands;
 static GC_VAR_ATTR size_t n_cands;
 /* The candidates the table had no room for, since the latest check. */
 static GC_VAR_ATTR word n_dropped;
+/*
+ * The marked objects of the latest check whose descriptor is a mark
+ * procedure that the checker cannot follow (see `check_obj()`).
+ */
+static GC_VAR_ATTR word n_unchecked;
 /* Open-addressed set of the targets of the candidates: index + 1 or 0. */
 static GC_VAR_ATTR size_t *cand_hash;
 static GC_VAR_ATTR unsigned char *cand_stack_held;
@@ -586,7 +592,41 @@ check_word(ptr_t obj, const hdr *hhdr, ptr_t slot)
   n_cands++;
 }
 
-/* Check every pointer word of the marked object `p` per its descriptor. */
+/*
+ * Check the words of the marked object `p` that the extended bitmap
+ * `GC_ext_descriptors[env]` and its continuations name, as
+ * `GC_typed_mark_proc()` scans them: bit `i` of the entry `k` entries
+ * after `env` is the word `k * CPP_WORDSZ + i` of the object.
+ */
+static void
+check_ext_bitmap(ptr_t p, const hdr *hhdr, word env)
+{
+  ptr_t start = p;
+  ptr_t lim = p + hhdr->hb_sz;
+
+  for (;;) {
+    word bm = GC_ext_descriptors[env].ed_bitmap;
+    ptr_t q;
+
+    for (q = start; bm != 0 && ADDR_LT(q, lim); bm >>= 1, q += sizeof(ptr_t)) {
+      if ((bm & 1) != 0)
+        check_word(p, hhdr, q);
+    }
+    if (!GC_ext_descriptors[env].ed_continued)
+      return;
+    env++;
+    start += CPP_WORDSZ * sizeof(ptr_t);
+  }
+}
+
+/*
+ * Check the words of the marked object `p` that the marker scans: those
+ * that the descriptor of its block names, a per-object descriptor
+ * resolved as the marker resolves it.  Of the mark procedures, only the
+ * words of `GC_typed_mark_proc()` are known, whose descriptors
+ * `GC_make_descriptor()` makes for pointers beyond the words of a bitmap
+ * descriptor.  An object of another procedure is counted instead.
+ */
 static void
 check_obj(ptr_t p, const hdr *hhdr)
 {
@@ -594,6 +634,7 @@ check_obj(ptr_t p, const hdr *hhdr)
   size_t sz = hhdr->hb_sz;
   ptr_t q, lim;
 
+retry:
   switch (descr & GC_DS_TAGS) {
   case GC_DS_LENGTH:
     lim = p + (descr < sz ? (size_t)descr : sz) - sizeof(ptr_t);
@@ -608,8 +649,24 @@ check_obj(ptr_t p, const hdr *hhdr)
       descr <<= 1;
     }
     break;
+  case GC_DS_PROC:
+    /*
+     * The extended bitmaps exist only once the explicit typing is
+     * initialized, which sets the index of its procedure.
+     */
+    if (GC_ext_descriptors != NULL
+        && ((descr >> GC_DS_TAG_BITS) & (GC_MAX_MARK_PROCS - 1))
+               == GC_typed_mark_proc_index) {
+      check_ext_bitmap(p, hhdr, ENV(descr));
+    } else {
+      n_unchecked++;
+    }
+    break;
   default:
-    /* A mark procedure or a per-object descriptor: not checked. */
+    /* A per-object descriptor. */
+    descr = GC_per_object_descr(p, descr);
+    if (descr != 0)
+      goto retry;
     break;
   }
 }
@@ -726,10 +783,12 @@ GC_wbar_after_read_dirty(GC_bool marks_complete)
   resolve_deferred();
   n_cands = 0;
   n_dropped = 0;
+  n_unchecked = 0;
   BZERO(cand_hash, WBAR_HASH_SZ * sizeof(size_t));
   if (marks_complete) {
     GC_apply_to_all_hdrs(check_block, NULL);
     tot.checks++;
+    tot.unchecked += n_unchecked;
   }
 }
 
@@ -811,6 +870,13 @@ GC_wbar_after_start_world(GC_bool completed)
     GC_log_printf("GC_WBAR_VERIFY: %lu candidates dropped at collection"
                   " #%lu, the table is full\n",
                   (unsigned long)n_dropped,
+                  (unsigned long)(completed ? GC_gc_no : GC_gc_no + 1));
+  }
+  if (n_unchecked != 0) {
+    /* Likewise. */
+    GC_log_printf("GC_WBAR_VERIFY: %lu marked objects not checked at"
+                  " collection #%lu, their descriptor is a mark procedure\n",
+                  (unsigned long)n_unchecked,
                   (unsigned long)(completed ? GC_gc_no : GC_gc_no + 1));
   }
   if (!completed)

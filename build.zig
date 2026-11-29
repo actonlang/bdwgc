@@ -938,6 +938,8 @@ pub fn build(b: *std.Build) void {
             .{ .arg = "large-missed", .exit_code = 70, .stderr_match = "WBVERIFY LOST " },
             .{ .arg = "large-missed-next", .exit_code = 70, .stderr_match = "WBVERIFY MISSED(next) " },
             .{ .arg = "missed-abandoned", .exit_code = 70, .stderr_match = "WBVERIFY MISSED " },
+            .{ .arg = "per-object-lost", .exit_code = 70, .stderr_match = "WBVERIFY LOST " },
+            .{ .arg = "per-object-wide-lost", .exit_code = 70, .stderr_match = "WBVERIFY LOST " },
             // The last one needs the marking in steps, which only the
             // parallel marker builds.
             .{ .arg = "final-lost", .exit_code = 70, .stderr_match = "WBVERIFY LOST " },
