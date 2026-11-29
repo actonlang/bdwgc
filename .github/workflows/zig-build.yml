@@ -171,7 +171,7 @@ jobs:
   console-log:
     name: ${{ matrix.os }} ${{ matrix.linkage }} console log
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 15
 
     strategy:
       fail-fast: false
