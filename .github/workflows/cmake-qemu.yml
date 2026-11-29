@@ -114,6 +114,10 @@ jobs:
             triple: or1k-linux
             tc_provider: bootlin
             tc_ver: "2026.08-1"
+            # forktest crashes: qemu-or1k loses a taken branch in the last
+            # word of a page when a signal is delivered between the branch
+            # and its delay slot.
+            ctest_exclude: "^forktest$"
           - arch: riscv32
             triple: riscv32-linux
             tc_provider: bootlin
@@ -342,3 +346,4 @@ jobs:
         working-directory: ${{ github.workspace }}/build
         run: >
           ctest --build-config ${{ matrix.build_type }} --verbose --parallel
+          --exclude-regex "${{ matrix.target.ctest_exclude || '^$' }}"
