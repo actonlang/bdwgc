@@ -143,6 +143,10 @@ jobs:
             tc_ver: "23.1.0-rc1"
             # TODO: Assertion failures and other crashes if `-O1` or higher
             cflags_extra: "-O0"
+            # With threads, the job takes up to about 15 minutes under
+            # qemu-hexagon on a slow runner, more than two thirds of the
+            # default time limit.
+            timeout_minutes: 25
         exclude:
           # FIXME: Undefined reference to `__data_start`
           - shared_libs: "on"
