@@ -1182,11 +1182,20 @@ build_chain(size_t n)
 static void
 set_limit_us(unsigned long us)
 {
+#  ifdef NO_CLOCK
+  /*
+   * Without a clock, the collector has no time limit to set
+   * (`GC_set_time_limit_tv()` is not built), and every collection is one
+   * world-stopped mark.
+   */
+  (void)us;
+#  else
   struct GC_timeval_s tv;
 
   tv.tv_ms = us / 1000;
   tv.tv_nsec = (us % 1000) * 1000;
   GC_set_time_limit_tv(tv);
+#  endif
 }
 
 #  ifdef PARALLEL_MARK_DEADLINE
