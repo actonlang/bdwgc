@@ -396,16 +396,21 @@ next_tl_refill_blocks(struct GC_tl_refill_s *state, size_t max_blocks)
 }
 #endif
 
-GC_API void GC_CALL
-GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
+/*
+ * Store a list of objects of `lb_adjusted` bytes (a small size) of
+ * `kind` to `*result`, or `NULL` if out of memory, and return it.  The
+ * part of `GC_generic_malloc_many()` which takes the objects.
+ */
+static void *
+fill_many(size_t lb_adjusted, int kind, void **result)
 {
   void *op;
   void *p;
   void **opp;
   /* The value of `lb_adjusted` converted to granules. */
-  size_t lg;
+  size_t lg = BYTES_TO_GRANULES(lb_adjusted);
   word my_bytes_allocd = 0;
-  struct obj_kind *ok;
+  struct obj_kind *ok = &GC_obj_kinds[kind];
   struct hblk **rlh;
   /* The maximum number of heap blocks to take. */
   size_t n_blocks = 1;
@@ -414,42 +419,6 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
   struct GC_tl_refill_s *refill_state = NULL;
 #endif
 
-  if (UNLIKELY(!GC_is_initialized))
-    GC_init();
-  GC_ASSERT(NONNULL_ARG_NOT_NULL(result));
-  GC_ASSERT(lb_adjusted != 0 && (lb_adjusted & (GC_GRANULE_BYTES - 1)) == 0);
-  GC_ASSERT(kind < MAXOBJKINDS);
-  ok = &GC_obj_kinds[kind];
-  /*
-   * Multiple objects are allocated in the manual VDB mode too.  Their
-   * links need no `GC_dirty` call, since the manual VDB mode marks only
-   * with the world stopped: the objects are unmarked (or, if freed
-   * explicitly while marked, in a dirty block), the free lists are
-   * refilled only when they are empty, a collection marks the
-   * thread-local free lists directly, and the blocks handed out while a
-   * collection is in progress are dirtied (`GC_WBAR_DIRTY_ALLOC()`).
-   */
-  if (UNLIKELY(lb_adjusted > MAXOBJBYTES)
-      || IS_INDIR_PER_OBJ_DESCR(ok->ok_descriptor)) {
-    op = GC_generic_malloc_aligned(lb_adjusted - EXTRA_BYTES, kind,
-                                   0 /* `flags` */, 0 /* `align_m1` */);
-    if (LIKELY(op != NULL))
-      obj_link(op) = NULL;
-    *result = op;
-#ifndef NO_MANUAL_VDB
-    if (GC_manual_vdb && GC_is_heap_ptr(result)) {
-      GC_dirty_inner(result);
-      REACHABLE_AFTER_DIRTY(op);
-    }
-#endif
-    return;
-  }
-
-  lg = BYTES_TO_GRANULES(lb_adjusted);
-  if (UNLIKELY(get_have_errors()))
-    GC_print_all_errors();
-  GC_notify_or_invoke_finalizers();
-  GC_DBG_COLLECT_AT_MALLOC(lb_adjusted - EXTRA_BYTES);
 #ifdef THREAD_LOCAL_ALLOC
   max_blocks = GC_tl_refill_max;
   if (max_blocks > 1) {
@@ -546,7 +515,7 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
           GC_fl_builder_leave();
 #  endif
           (void)GC_clear_stack(NULL);
-          return;
+          return op;
         }
 
         GC_fl_builder_leave();
@@ -576,7 +545,7 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
         *result = op;
         UNLOCK();
         (void)GC_clear_stack(NULL);
-        return;
+        return op;
       }
     }
   }
@@ -648,7 +617,7 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
         *result = op;
         GC_fl_builder_leave();
         (void)GC_clear_stack(NULL);
-        return;
+        return op;
       }
 #endif
 
@@ -671,6 +640,84 @@ GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
   *result = op;
   UNLOCK();
   (void)GC_clear_stack(NULL);
+  return op;
+}
+
+GC_API void GC_CALL
+GC_generic_malloc_many(size_t lb_adjusted, int kind, void **result)
+{
+  const struct obj_kind *ok;
+  const void *list;
+
+  if (UNLIKELY(!GC_is_initialized))
+    GC_init();
+  GC_ASSERT(NONNULL_ARG_NOT_NULL(result));
+  GC_ASSERT(lb_adjusted != 0 && (lb_adjusted & (GC_GRANULE_BYTES - 1)) == 0);
+  GC_ASSERT(kind < MAXOBJKINDS);
+  ok = &GC_obj_kinds[kind];
+  /*
+   * Multiple objects are allocated in the manual VDB mode too.  Their
+   * links need no `GC_dirty` call, since the manual VDB mode marks only
+   * with the world stopped: the objects are unmarked (or, if freed
+   * explicitly while marked, in a dirty block), the free lists are
+   * refilled only when they are empty, a collection marks the
+   * thread-local free lists directly, and the blocks handed out while a
+   * collection is in progress are dirtied (`GC_WBAR_DIRTY_ALLOC()`).
+   */
+  if (UNLIKELY(lb_adjusted > MAXOBJBYTES)
+      || IS_INDIR_PER_OBJ_DESCR(ok->ok_descriptor)) {
+    void *op = GC_generic_malloc_aligned(lb_adjusted - EXTRA_BYTES, kind,
+                                         0 /* `flags` */, 0 /* `align_m1` */);
+
+    if (LIKELY(op != NULL))
+      obj_link(op) = NULL;
+    *result = op;
+#ifndef NO_MANUAL_VDB
+    if (GC_manual_vdb && GC_is_heap_ptr(result)) {
+      GC_dirty_inner(result);
+      REACHABLE_AFTER_DIRTY(op);
+    }
+#endif
+    return;
+  }
+
+  /*
+   * The client code which this call runs, the finalizers (or the notifier,
+   * if `GC_finalize_on_demand` is set) and the procedures which describe
+   * the objects that `GC_print_all_errors()` prints, runs after the list is
+   * stored, since it may allocate objects of this size and kind from the
+   * same free list (`*result` may be a thread-local free list of this
+   * thread or one of the client), and it takes them from the stored list
+   * then.  A list stored by a refill in that code before `fill_many()`
+   * would be replaced by the list of the latter: the objects left on it
+   * would be on no free list but keep their links (which is unsafe for
+   * a kind with per-object descriptors, see `drop_stale_freelists()`), or
+   * never be reclaimed if the kind is uncollectible.  Thus the collection
+   * of the `GC_COLLECT_AT_MALLOC` builds before the fill runs no
+   * finalizers.  If the finalizers take every object of the list, then the
+   * list is filled again, so that the caller gets a nonempty one.
+   */
+#ifdef GC_COLLECT_AT_MALLOC
+  if (lb_adjusted - EXTRA_BYTES >= GC_dbg_collect_at_malloc_min_lb)
+    (void)GC_try_to_collect_without_finalizers(0, FALSE);
+#endif
+  list = fill_many(lb_adjusted, kind, result);
+#ifndef NO_MANUAL_VDB
+  /*
+   * The client code below may start a minor collection before the caller
+   * takes an object from the list, and such a collection would not scan
+   * a clean heap object which holds the list.
+   */
+  if (GC_manual_vdb && GC_is_heap_ptr(result)) {
+    GC_dirty_inner(result);
+    REACHABLE_AFTER_DIRTY(list);
+  }
+#endif
+  if (UNLIKELY(get_have_errors()))
+    GC_print_all_errors();
+  GC_notify_or_invoke_finalizers();
+  if (UNLIKELY(NULL == *result) && list != NULL)
+    (void)fill_many(lb_adjusted, kind, result);
 }
 
 GC_API GC_ATTR_MALLOC void *GC_CALL

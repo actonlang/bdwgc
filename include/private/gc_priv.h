@@ -3891,6 +3891,17 @@ GC_INNER GC_bool GC_try_to_collect_inner(GC_stop_func stop_func);
 
 #define GC_gcollect_inner() (void)GC_try_to_collect_inner(GC_never_stop_func)
 
+/*
+ * Collect as `GC_try_to_collect()` does (with `GC_default_stop_func` if
+ * `stop_func` is 0, as `GC_gcollect()` does), unmapping as much as possible
+ * if `force_unmap` (as `GC_gcollect_and_unmap()` does), but without running
+ * the finalizers before and after the collection and without printing the
+ * smashed objects.  The caller should not hold the allocator lock.  Return
+ * `TRUE` if the collection completed.
+ */
+GC_INNER GC_bool GC_try_to_collect_without_finalizers(GC_stop_func stop_func,
+                                                      GC_bool force_unmap);
+
 #ifdef THREADS
 /*
  * We may currently be in thread creation or destruction.  Only set to `TRUE`

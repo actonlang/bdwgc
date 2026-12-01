@@ -1195,6 +1195,10 @@ if(BUILD_TESTING)
     target_link_libraries(finalizemarktest PRIVATE gc gc_build_flags)
     add_test(NAME finalizemarktest COMMAND finalizemarktest)
 
+    add_executable(finalizerefilltest tests/finalizerefill.c ${NODIST_SRC})
+    target_link_libraries(finalizerefilltest PRIVATE gc gc_build_flags)
+    add_test(NAME finalizerefilltest COMMAND finalizerefilltest)
+
     # Likewise, the test includes the collector source.
     add_executable(fulllivetest tests/fulllive.c ${NODIST_SRC})
     if(MSVC)

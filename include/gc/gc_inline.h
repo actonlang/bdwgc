@@ -97,8 +97,11 @@ GC_API int GC_CALL GC_get_dont_add_byte_at_end(void);
  * not safe to return a linked list of pointer-free objects, since the
  * collector would not retain the entire list if it were invoked just
  * as we were returning; the client must make sure that `*result` is
- * traced even if objects are pointer-free.  Note also that the client
- * should usually clear the link field.
+ * traced even if objects are pointer-free.  The call may run finalizers
+ * after the list is assigned, and they may allocate objects from
+ * `*result` or start a collection, so `*result` must be traced from the
+ * assignment on.  Note also that the client should usually clear the link
+ * field.
  */
 GC_API void GC_CALL GC_generic_malloc_many(size_t /* `lb_adjusted` */,
                                            int /* `kind` */,

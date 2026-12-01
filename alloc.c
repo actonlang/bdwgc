@@ -3641,9 +3641,9 @@ finish_rest(GC_bool full)
 #endif
 }
 
-/* Note: if `stop_func` is 0, then `GC_default_stop_func` is used instead. */
-STATIC GC_bool
-GC_try_to_collect_general(GC_stop_func stop_func, GC_bool force_unmap)
+GC_INNER GC_bool
+GC_try_to_collect_without_finalizers(GC_stop_func stop_func,
+                                     GC_bool force_unmap)
 {
   GC_bool result;
 #ifdef USE_MUNMAP
@@ -3651,11 +3651,6 @@ GC_try_to_collect_general(GC_stop_func stop_func, GC_bool force_unmap)
 #endif
   IF_CANCEL(int cancel_state;)
 
-  if (UNLIKELY(!GC_is_initialized))
-    GC_init();
-  if (GC_debugging_started)
-    GC_print_all_smashed();
-  GC_notify_or_invoke_finalizers();
   LOCK();
   if (force_unmap) {
     /*
@@ -3684,6 +3679,24 @@ GC_try_to_collect_general(GC_stop_func stop_func, GC_bool force_unmap)
 #endif
   RESTORE_CANCEL(cancel_state);
   UNLOCK();
+  return result;
+}
+
+/*
+ * The same as `GC_try_to_collect_without_finalizers()`, with the smashed
+ * objects printed and the finalizers run before and after the collection.
+ */
+STATIC GC_bool
+GC_try_to_collect_general(GC_stop_func stop_func, GC_bool force_unmap)
+{
+  GC_bool result;
+
+  if (UNLIKELY(!GC_is_initialized))
+    GC_init();
+  if (GC_debugging_started)
+    GC_print_all_smashed();
+  GC_notify_or_invoke_finalizers();
+  result = GC_try_to_collect_without_finalizers(stop_func, force_unmap);
   if (result) {
     if (GC_debugging_started)
       GC_print_all_smashed();

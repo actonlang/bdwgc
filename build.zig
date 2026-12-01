@@ -830,6 +830,7 @@ pub fn build(b: *std.Build) void {
         .sysLibName = if (linkage == .dynamic and t.abi == .msvc) "user32" else null,
     });
     addTest(b, gc, test_step, flags, "finalizemarktest", "tests/finalizemark.c");
+    addTest(b, gc, test_step, flags, "finalizerefilltest", "tests/finalizerefill.c");
     // Likewise, `fulllivetest` includes the collector source.  It runs
     // once more with `GC_GEN_FULL_LIVE_PCT` set.
     addTestExt(b, gc, test_step, flags, "fulllivetest", "tests/fulllive.c", .{
