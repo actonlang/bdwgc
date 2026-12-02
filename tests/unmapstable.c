@@ -26,10 +26,12 @@
  * before the full collections of the unmapping threshold
  * (`GC_UNMAP_THRESHOLD`, 7 by default, and 16 at most, the full collections
  * counted) have completed since it was freed, nor before one more if a
- * minor collection was the last one to find it in use.  Without the manual
- * VDB mode, memory unmapping or the clock, if every collection is full, if
- * `NO_INCREMENTAL` is defined, or with a threshold above `MAX_THRESHOLD`,
- * the test is skipped.
+ * minor collection was the last one to find it in use.  Where a collection
+ * runs between the allocation of the region and its free, the test first
+ * unmaps the other free memory (see `unmap_free_blocks()`).  Without the
+ * manual VDB mode, memory unmapping or the clock, if every collection is
+ * full, if `NO_INCREMENTAL` is defined, or with a threshold above
+ * `MAX_THRESHOLD`, the test is skipped.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -173,8 +175,33 @@ free_region(void)
 }
 
 /*
+ * Unmap every free block, the region being in use.  The test sees the
+ * unmapping of the region in the unmapped bytes, and the rest of the heap
+ * growth for the objects of a part is free memory, which the collector
+ * unmaps by the same rules.  It counts as freed by the latest collection
+ * when the heap grew, or when an allocation last split it, thus it is older
+ * than the region if a full collection runs between that one and the free,
+ * and it is unmapped first.  While it is mapped, it adds its size to the
+ * mapped part of the heap above the memory kept mapped (see
+ * `FREED_AFTER_MINOR`), and the unmapping may take as many bytes of the
+ * region instead.  `GC_gcollect_and_unmap()` unmaps the free blocks freed
+ * before its collection, thus `GC_gcollect()` first frees the blocks whose
+ * objects died, which could otherwise merge with that rest into a block
+ * freed by the collection of the unmapping.
+ */
+static void
+unmap_free_blocks(void)
+{
+  GC_gcollect();
+  GC_gcollect_and_unmap();
+}
+
+/*
  * Run a part: allocate the region, free it as `part` says, and check its
  * unmapping, with `min_full` the number of full collections of the threshold.
+ * In the second part, no collection runs between the heap growth for the
+ * objects and the free, and none finds the region in use, thus the rest of
+ * the growth is unmapped with the region (see `unmap_free_blocks()`).
  */
 static void
 run_part(int part, unsigned long min_full)
@@ -199,12 +226,14 @@ run_part(int part, unsigned long min_full)
     kept[part][i] = (GC_word *)GC_malloc_atomic(MiB);
     CHECK(kept[part][i] != NULL);
   }
-  if (FREED_BY_FULL == part) {
+  if (FREED_UNSEEN != part) {
     /*
-     * `GC_gcollect()` completes the collection in progress before its own,
-     * and that one would free the region if it were dropped first.
+     * In the first part, its collections also complete the collection in
+     * progress, which would free the region if it were dropped first.
      */
-    GC_gcollect();
+    unmap_free_blocks();
+  }
+  if (FREED_BY_FULL == part) {
     for (i = 0; i < N_REGION; i++)
       region[i] = NULL;
     GC_gcollect();
