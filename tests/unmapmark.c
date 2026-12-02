@@ -276,7 +276,17 @@ main(void)
     printf("The manual VDB mode is unavailable, test skipped\n");
     return 0;
   }
-  CHECK(GC_MALLOC_ATOMIC(MiB) != NULL);
+  {
+    /*
+     * Freed by `GC_free()`, the object is unmapped by the collection, which
+     * unmaps the blocks freed before it: left to the collector, the object
+     * would be freed by that collection, or kept by a stale copy on the stack.
+     */
+    void *probe = GC_malloc_atomic(MiB);
+
+    CHECK(probe != NULL);
+    GC_free(probe);
+  }
   GC_gcollect_and_unmap();
   if (0 == GC_get_unmapped_bytes()) {
     printf("Memory unmapping is unavailable, test skipped\n");
