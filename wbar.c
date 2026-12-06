@@ -659,8 +659,8 @@ retry:
       for (; ADDR_LT(q, lim); q += sizeof(ptr_t))
         check_word(p, hhdr, q);
     } else if (GC_ext_descriptors != NULL
-        && ((descr >> GC_DS_TAG_BITS) & (GC_MAX_MARK_PROCS - 1))
-               == GC_typed_mark_proc_index) {
+               && ((descr >> GC_DS_TAG_BITS) & (GC_MAX_MARK_PROCS - 1))
+                      == GC_typed_mark_proc_index) {
       check_ext_bitmap(p, hhdr, ENV(descr));
     } else {
       n_unchecked++;

@@ -106,8 +106,7 @@ GC_get_obj_scan_range(const hdr *hhdr, ptr_t obj, ptr_t *bottom, ptr_t *top)
 
   if (UNLIKELY(GC_has_scan_range(hhdr))) {
     GC_scan_range_procs[hhdr->hb_obj_kind](obj, size, &lo, &hi);
-    if (UNLIKELY(lo > hi || hi > size
-                 || ((lo | hi) % sizeof(ptr_t)) != 0))
+    if (UNLIKELY(lo > hi || hi > size || ((lo | hi) % sizeof(ptr_t)) != 0))
       ABORT("Invalid object scan range");
   } else {
     word descr = hhdr->hb_descr;

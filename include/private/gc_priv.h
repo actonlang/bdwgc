@@ -2912,8 +2912,8 @@ GC_EXTERN /* `GC_VAR_ATTR` */ struct obj_kind {
 
 GC_EXTERN GC_scan_range_proc GC_scan_range_procs[MAXOBJKINDS];
 
-#define GC_has_scan_range(hhdr)                                            \
-  (((hhdr)->hb_descr & GC_DS_TAGS) == GC_DS_PROC                             \
+#define GC_has_scan_range(hhdr)                  \
+  (((hhdr)->hb_descr & GC_DS_TAGS) == GC_DS_PROC \
    && GC_scan_range_procs[(hhdr)->hb_obj_kind] != NULL)
 
 GC_INNER void GC_get_obj_scan_range(const hdr *, ptr_t, ptr_t *, ptr_t *);

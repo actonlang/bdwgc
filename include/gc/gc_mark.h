@@ -330,9 +330,10 @@ GC_API unsigned GC_CALL GC_new_kind_inner(
  * objects (whose first word holds the free-list link).  The callback may
  * read the object but must not allocate or call back into the collector.
  */
-typedef void (GC_CALLBACK *GC_scan_range_proc)(
-    const void * /* `obj` */, size_t /* `size` */, size_t * /* `bottom` */,
-    size_t * /* `top` */);
+typedef void(GC_CALLBACK *GC_scan_range_proc)(const void * /* `obj` */,
+                                              size_t /* `size` */,
+                                              size_t * /* `bottom` */,
+                                              size_t * /* `top` */);
 
 /**
  * Return a collectable, cleared allocation kind with a client-defined scan
