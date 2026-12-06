@@ -322,6 +322,29 @@ GC_API unsigned GC_CALL GC_new_kind_inner(
     GC_ATTR_NONNULL(1);
 
 /**
+ * Describe the contiguous scan range of an object.  Return pointer-aligned
+ * byte offsets through `bottom` and `top` with
+ * `0 <= bottom <= top <= size`.  Equal offsets denote an empty range.
+ * The callback must obey the same constraints as a mark procedure, including
+ * concurrent calls from marker threads and calls on cleared free-list
+ * objects (whose first word holds the free-list link).  The callback may
+ * read the object but must not allocate or call back into the collector.
+ */
+typedef void (GC_CALLBACK *GC_scan_range_proc)(
+    const void * /* `obj` */, size_t /* `size` */, size_t * /* `bottom` */,
+    size_t * /* `top` */);
+
+/**
+ * Return a collectable, cleared allocation kind with a client-defined scan
+ * range.  Call after collector initialization.  In manual VDB mode, a dirty
+ * rescan of a large object intersects this range with its dirty blocks.
+ * Publish newly included pointers using the client write barrier.  The
+ * callback must see valid offsets at each collection or marking slice.
+ */
+GC_API unsigned GC_CALL GC_new_scan_range_kind(GC_scan_range_proc)
+    GC_ATTR_NONNULL(1);
+
+/**
  * Return a new mark procedure identifier, suitable for use as the first
  * argument in `GC_MAKE_PROC()`.
  */

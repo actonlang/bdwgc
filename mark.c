@@ -96,6 +96,55 @@ GC_INNER /* `GC_VAR_ATTR` */ struct obj_kind GC_obj_kinds[MAXOBJKINDS] = {
 #endif
 };
 
+GC_INNER GC_scan_range_proc GC_scan_range_procs[MAXOBJKINDS];
+
+GC_INNER void
+GC_get_obj_scan_range(const hdr *hhdr, ptr_t obj, ptr_t *bottom, ptr_t *top)
+{
+  size_t lo = 0, hi = 0;
+  size_t size = hhdr->hb_sz;
+
+  if (UNLIKELY(GC_has_scan_range(hhdr))) {
+    GC_scan_range_procs[hhdr->hb_obj_kind](obj, size, &lo, &hi);
+    if (UNLIKELY(lo > hi || hi > size
+                 || ((lo | hi) % sizeof(ptr_t)) != 0))
+      ABORT("Invalid object scan range");
+  } else {
+    word descr = hhdr->hb_descr;
+
+    GC_ASSERT((descr & GC_DS_TAGS) == GC_DS_LENGTH);
+    hi = descr < size ? (size_t)descr : size;
+  }
+  *bottom = obj + lo;
+  *top = obj + hi;
+}
+
+STATIC mse *GC_CALLBACK
+GC_scan_range_mark(word *addr, mse *msp, mse *msl, word env)
+{
+  ptr_t obj = (ptr_t)addr;
+  ptr_t bottom, top;
+
+  UNUSED_ARG(env);
+  GC_get_obj_scan_range(HDR(obj), obj, &bottom, &top);
+  return GC_ms_push_all(bottom, top, msp, msl);
+}
+
+GC_API unsigned GC_CALL
+GC_new_scan_range_kind(GC_scan_range_proc proc)
+{
+  unsigned kind, mark_proc;
+  void **fl;
+
+  LOCK();
+  fl = GC_new_free_list_inner();
+  mark_proc = GC_new_proc_inner(GC_scan_range_mark);
+  kind = GC_new_kind_inner(fl, GC_MAKE_PROC(mark_proc, 0), 0, 1);
+  GC_scan_range_procs[kind] = proc;
+  UNLOCK();
+  return kind;
+}
+
 #ifndef GC_NO_DEINIT
 /* Note: keep this close to `GC_obj_kinds` definition. */
 GC_INNER void
@@ -105,6 +154,7 @@ GC_reset_obj_kinds(void)
 
   for (i = 0; i < GC_N_KINDS_INITIAL_VALUE; i++)
     GC_obj_kinds[i].ok_reclaim_list = NULL;
+  BZERO(GC_scan_range_procs, sizeof(GC_scan_range_procs));
   GC_obj_kinds[PTRFREE].ok_freelist = &GC_aobjfreelist[0];
   GC_obj_kinds[NORMAL].ok_freelist = &GC_objfreelist[0];
   GC_obj_kinds[UNCOLLECTABLE].ok_freelist = &GC_uobjfreelist[0];
@@ -4267,20 +4317,21 @@ GC_push_marked_rescue(struct hblk *h, const hdr *hhdr)
 STATIC void
 GC_push_marked_large_dirty(struct hblk *h, const hdr *hhdr)
 {
-  word descr = hhdr->hb_descr;
-  ptr_t start = h->hb_body;
-  ptr_t lim = start + (descr < hhdr->hb_sz ? (size_t)descr : hhdr->hb_sz);
-  ptr_t p;
+  ptr_t bottom, top, p;
   ptr_t run = NULL;
 
   if (!mark_bit_from_hdr(hhdr, 0))
     return;
+  GC_get_obj_scan_range(hhdr, h->hb_body, &bottom, &top);
+  if (ADDR_GE(bottom, top))
+    return;
+
   GC_n_rescuing_pages++;
   GC_objects_are_marked = TRUE;
-  for (p = start; ADDR_LT(p, lim); p += HBLKSIZE) {
+  for (p = (ptr_t)HBLKPTR(bottom); ADDR_LT(p, top); p += HBLKSIZE) {
     if (GC_page_was_dirty((struct hblk *)p)) {
       if (NULL == run)
-        run = p;
+        run = ADDR_LT(p, bottom) ? bottom : p;
     } else if (run != NULL) {
       GC_mark_stack_top
           = GC_ms_push_all(run, p, GC_mark_stack_top, GC_mark_stack_limit);
@@ -4289,7 +4340,7 @@ GC_push_marked_large_dirty(struct hblk *h, const hdr *hhdr)
   }
   if (run != NULL) {
     GC_mark_stack_top
-        = GC_ms_push_all(run, lim, GC_mark_stack_top, GC_mark_stack_limit);
+        = GC_ms_push_all(run, top, GC_mark_stack_top, GC_mark_stack_limit);
   }
 }
 #  endif
@@ -4328,6 +4379,13 @@ GC_push_next_marked_dirty(struct hblk *h)
         ABORT("Bad HDR() definition");
 #  endif
     }
+#  ifndef NO_MANUAL_VDB
+    if (UNLIKELY(GC_has_scan_range(hhdr)) && GC_wbar_large_by_block(hhdr)) {
+      /* Test dirty bits inside the bounded range. */
+      GC_push_marked_large_dirty(h, hhdr);
+      return h + OBJ_SZ_TO_BLOCKS(hhdr->hb_sz);
+    }
+#  endif
     if (GC_block_was_dirty(h, hhdr))
       break;
   }
