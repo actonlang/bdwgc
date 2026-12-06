@@ -174,7 +174,8 @@ GC_INNER GC_bool
 GC_wbar_large_by_block(const hdr *hhdr)
 {
   if (!GC_manual_vdb || hhdr->hb_sz <= MAXOBJBYTES
-      || (hhdr->hb_descr & GC_DS_TAGS) != GC_DS_LENGTH
+      || ((hhdr->hb_descr & GC_DS_TAGS) != GC_DS_LENGTH
+          && !GC_has_scan_range(hhdr))
       || GC_wbar_always_rescanned(hhdr))
     return FALSE;
 #  ifdef ENABLE_DISCLAIM
@@ -622,10 +623,9 @@ check_ext_bitmap(ptr_t p, const hdr *hhdr, word env)
 /*
  * Check the words of the marked object `p` that the marker scans: those
  * that the descriptor of its block names, a per-object descriptor
- * resolved as the marker resolves it.  Of the mark procedures, only the
- * words of `GC_typed_mark_proc()` are known, whose descriptors
- * `GC_make_descriptor()` makes for pointers beyond the words of a bitmap
- * descriptor.  An object of another procedure is counted instead.
+ * resolved as the marker resolves it.  Check range kinds and the extended
+ * bitmaps scanned by `GC_typed_mark_proc()`.  Objects with other mark
+ * procedures are counted as unchecked.
  */
 static void
 check_obj(ptr_t p, const hdr *hhdr)
@@ -654,9 +654,13 @@ retry:
      * The extended bitmaps exist only once the explicit typing is
      * initialized, which sets the index of its procedure.
      */
-    if (GC_ext_descriptors != NULL
-        && ((descr >> GC_DS_TAG_BITS) & (GC_MAX_MARK_PROCS - 1))
-               == GC_typed_mark_proc_index) {
+    if (GC_has_scan_range(hhdr)) {
+      GC_get_obj_scan_range(hhdr, p, &q, &lim);
+      for (; ADDR_LT(q, lim); q += sizeof(ptr_t))
+        check_word(p, hhdr, q);
+    } else if (GC_ext_descriptors != NULL
+               && ((descr >> GC_DS_TAG_BITS) & (GC_MAX_MARK_PROCS - 1))
+                      == GC_typed_mark_proc_index) {
       check_ext_bitmap(p, hhdr, ENV(descr));
     } else {
       n_unchecked++;
@@ -679,20 +683,21 @@ retry:
 static void
 check_large_by_block(struct hblk *h, const hdr *hhdr)
 {
-  word descr = hhdr->hb_descr;
   ptr_t start = h->hb_body;
-  ptr_t lim = start + (descr < hhdr->hb_sz ? (size_t)descr : hhdr->hb_sz);
-  ptr_t b;
+  ptr_t bottom, lim, b;
 
   if (!mark_bit_from_hdr(hhdr, 0))
     return;
-  for (b = start; ADDR_LT(b, lim); b += HBLKSIZE) {
-    ptr_t q;
+  GC_get_obj_scan_range(hhdr, start, &bottom, &lim);
+  if (ADDR_GE(bottom, lim))
+    return;
+  for (b = (ptr_t)HBLKPTR(bottom); ADDR_LT(b, lim); b += HBLKSIZE) {
+    ptr_t q = ADDR_LT(b, bottom) ? bottom : b;
     ptr_t blim = ADDR_LT(b + HBLKSIZE, lim) ? b + HBLKSIZE : lim;
 
     if (GC_page_was_dirty((struct hblk *)b))
       continue;
-    for (q = b; ADDR_LT(q, blim - sizeof(ptr_t) + 1); q += sizeof(ptr_t))
+    for (; ADDR_LT(q, blim - sizeof(ptr_t) + 1); q += sizeof(ptr_t))
       check_word(start, hhdr, q);
   }
 }
