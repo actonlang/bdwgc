@@ -1351,6 +1351,26 @@ GC_signal_mark_stack_overflow(mse *msp, const mse *mark_stack_limit)
 #  define MARK_BITMAP_BY_CLZ
 #endif
 
+/*
+ * The credit, in words, of an object with the bitmap `d` (the descriptor
+ * without its tag bits): the number of its words up to its last pointer
+ * word, plus one, which the count of the trailing zero bits of `d` gives.
+ * (The bit of the first word is set for the count, so that the count is
+ * defined for an empty bitmap.)  So the object pushes at most one entry
+ * per word of credit, as an object with a length descriptor does.  A mark
+ * procedure is charged `GC_PROC_BYTES` and may push more entries than
+ * that, which the recovery from a mark stack overflow handles.  Without
+ * `__builtin_ctzll()`, every object with a bitmap descriptor is charged
+ * `CPP_PTRSZ / 2` words (32 on 64-bit targets), however many it pushes.
+ */
+#if GC_GNUC_PREREQ(3, 4) || defined(__clang__)
+#  define BITMAP_CREDIT_PTRS(d) \
+    ((word)CPP_WORDSZ + 1       \
+     - (word)__builtin_ctzll((unsigned long long)((d) | SIGNB)))
+#else
+#  define BITMAP_CREDIT_PTRS(d) ((word)CPP_PTRSZ / 2)
+#endif
+
 GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD
 GC_INNER mse *
 GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
@@ -1484,7 +1504,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
         }
 #endif
         descr &= ~(word)GC_DS_TAGS;
-        credit -= (GC_signed_word)PTRS_TO_BYTES(CPP_PTRSZ / 2); /*< guess */
+        credit -= (GC_signed_word)PTRS_TO_BYTES(BITMAP_CREDIT_PTRS(descr));
 #ifdef MARK_BITMAP_BY_CLZ
         /*
          * The leading zero bits of the bitmap are the words before the
