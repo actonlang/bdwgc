@@ -1360,9 +1360,23 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
   ptr_t current_p;    /*< pointer to the current candidate pointer */
   ptr_t q;            /*< the candidate pointer itself */
   ptr_t limit = NULL; /*< the limit (incl.) of the current candidate range */
-  ptr_t greatest_ha = (ptr_t)GC_greatest_plausible_heap_addr;
-  ptr_t least_ha = (ptr_t)GC_least_plausible_heap_addr;
+  /*
+   * A candidate `q` lies strictly between the plausible heap bounds if
+   * `ADDR(q) - ha_low`, an unsigned difference, is below `ha_span`: for a
+   * candidate at or below the lower bound, the difference wraps around to
+   * a bigger value.  While the bounds cross, `ha_span` is 0 and no
+   * candidate passes.  They cross before the first heap section is added
+   * (the lower bound is then the greatest address and the upper one is 0),
+   * and still do if `GC_expand_hp_inner()` moved one bound for the first
+   * section and adding the section failed.
+   */
+  word ha_least = ADDR((ptr_t)GC_least_plausible_heap_addr);
+  word ha_greatest = ADDR((ptr_t)GC_greatest_plausible_heap_addr);
+  word ha_low = ha_least + 1;
+  word ha_span = ha_greatest > ha_least ? ha_greatest - ha_low : 0;
   DECLARE_HDR_CACHE;
+
+#define IN_PLAUSIBLE_HEAP(q) (ADDR(q) - ha_low < ha_span)
 
 #define SPLIT_RANGE_PTRS 128 /*< must be power of 2 */
 
@@ -1490,7 +1504,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
 #endif
           LOAD_PTR_OR_CONTINUE(q, current_p);
           FIXUP_POINTER(q);
-          if (ADDR_LT(least_ha, q) && ADDR_LT(q, greatest_ha)) {
+          if (IN_PLAUSIBLE_HEAP(q)) {
             PREFETCH_CANDIDATE(q);
 #ifdef ENABLE_TRACE
             if (GC_trace_ptr == current_p) {
@@ -1611,7 +1625,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
         if (!HAS_TAG_AND_PERM_LOAD(deferred))
           goto check_limit;
 #  endif
-        if (ADDR_LT(least_ha, deferred) && ADDR_LT(deferred, greatest_ha)) {
+        if (IN_PLAUSIBLE_HEAP(deferred)) {
           /*
            * Prefetch this candidate as soon as it is found, before it is
            * known to be unmarked and not pointer-free.  If it is pushed,
@@ -1632,7 +1646,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
         deferred = *(ptr_t *)limit;
         FIXUP_POINTER(deferred);
         limit -= ALIGNMENT;
-        if (ADDR_LT(least_ha, deferred) && ADDR_LT(deferred, greatest_ha)) {
+        if (IN_PLAUSIBLE_HEAP(deferred)) {
           PREFETCH(deferred);
           break;
         }
@@ -1652,7 +1666,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
         LOAD_PTR_OR_CONTINUE(q, current_p);
         FIXUP_POINTER(q);
         PREFETCH(current_p + PREF_DIST * CACHE_LINE_SIZE);
-        if (ADDR_LT(least_ha, q) && ADDR_LT(q, greatest_ha)) {
+        if (IN_PLAUSIBLE_HEAP(q)) {
           PREFETCH_CANDIDATE(q);
 #ifdef ENABLE_TRACE
           if (GC_trace_ptr == current_p) {
@@ -1683,6 +1697,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
     }
   }
   return mark_stack_top;
+#undef IN_PLAUSIBLE_HEAP
 }
 
 #ifdef PARALLEL_MARK
