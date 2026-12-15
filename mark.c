@@ -1338,6 +1338,19 @@ GC_signal_mark_stack_overflow(mse *msp, const mse *mark_stack_limit)
   return msp - discards;
 }
 
+/*
+ * Where counting the leading zero bits of a word takes one instruction,
+ * the marker uses that count to go from one pointer word of a bitmap
+ * descriptor straight to the next one.  The count is taken by
+ * `__builtin_clzll()` of GCC 3.4 and later and of clang.
+ */
+#if (GC_GNUC_PREREQ(3, 4) || defined(__clang__))                        \
+    && (defined(__aarch64__) || defined(__LZCNT__)) && CPP_WORDSZ == 64 \
+    && CPP_PTRSZ == CPP_WORDSZ
+#  define MARK_CLZ_WORD(w) ((unsigned)__builtin_clzll((unsigned long long)(w)))
+#  define MARK_BITMAP_BY_CLZ
+#endif
+
 GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD
 GC_INNER mse *
 GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
@@ -1446,6 +1459,7 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
         limit += sizeof(ptr_t) - ALIGNMENT;
         break;
       case GC_DS_BITMAP:
+      bitmap:
         mark_stack_top--;
 #ifdef ENABLE_TRACE
         if (ADDR_INSIDE(GC_trace_ptr, current_p,
@@ -1457,10 +1471,23 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
 #endif
         descr &= ~(word)GC_DS_TAGS;
         credit -= (GC_signed_word)PTRS_TO_BYTES(CPP_PTRSZ / 2); /*< guess */
+#ifdef MARK_BITMAP_BY_CLZ
+        /*
+         * The leading zero bits of the bitmap are the words before the
+         * next pointer word.  The top bit stands for the word at
+         * `current_p`, and is cleared once that word is scanned.
+         */
+        for (; descr != 0; descr &= ~SIGNB) {
+          unsigned skip = MARK_CLZ_WORD(descr);
+
+          descr <<= skip;
+          current_p += PTRS_TO_BYTES((word)skip);
+#else
         for (; descr != 0;
              descr <<= 1, current_p += sizeof(ptr_t)) { /*< not `ALIGNMENT` */
           if ((descr & SIGNB) == 0)
             continue;
+#endif
           LOAD_PTR_OR_CONTINUE(q, current_p);
           FIXUP_POINTER(q);
           if (ADDR_LT(least_ha, q) && ADDR_LT(q, greatest_ha)) {
@@ -1495,6 +1522,12 @@ GC_mark_from(mse *mark_stack_top, const mse *mark_stack, mse *mark_stack_limit)
         continue;
       case GC_DS_PER_OBJECT:
         descr = GC_per_object_descr(current_p, descr);
+        /*
+         * The per-object descriptor is usually a bitmap: scan the object
+         * without testing the descriptor again.
+         */
+        if (LIKELY((descr & GC_DS_TAGS) == GC_DS_BITMAP))
+          goto bitmap;
         if (0 == descr) {
           /*
            * Can happen either because we generated a zero GC descriptor
