@@ -234,6 +234,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dthread_freelists_kinds=5
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
 
@@ -253,6 +254,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dthread_freelists_kinds=5
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test;
           GC_PRINT_STATS=1 "$(find zig-cache-uffdwp/o -name uffdwptest -type f)"
@@ -282,6 +284,7 @@ jobs:
           -Dlinkage=static
           -Dthread_freelists_kinds=5
           -Dtiny_freelists=129
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test 2>&1 | tee zig-uffdwp-sync.log;
           grep -F "Using userfaultfd in write-protect mode" zig-uffdwp-sync.log;
@@ -306,6 +309,7 @@ jobs:
           -Dlinkage=static
           -Dthread_freelists_kinds=5
           -Dtiny_freelists=129
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
 
@@ -325,6 +329,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dthread_freelists_kinds=5
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
 
@@ -341,6 +346,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dthread_freelists_kinds=5
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
 
@@ -361,6 +367,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dthread_freelists_kinds=5
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
 
@@ -381,6 +388,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dthread_freelists_kinds=5
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
 
@@ -404,6 +412,7 @@ jobs:
           -Dlinkage=static
           -Dthread_freelists_kinds=5
           -Dtiny_freelists=129
+          -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
 

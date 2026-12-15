@@ -753,12 +753,13 @@ size starting from its first allocation of that size (see
 (for the threads registered afterwards).  Has no effect unless
 `THREAD_LOCAL_ALLOC` is defined.
 
-`GC_NO_TL_MALLOC_FAST_PATH` - Causes `GC_malloc()` and `GC_malloc_atomic()`
-(with `THREAD_LOCAL_ALLOC`) to call `GC_malloc_kind()`, which takes every
-object from the thread-local free list by `GC_FAST_MALLOC_GRANS()` in the
-non-inlined `GC_malloc_kind_tl_slow()`.  By default, both functions inline
-the thread-local allocation, and an object of a nonempty thread-local free
-list is taken by an inline fast path.  It turns this speedup off.
+`GC_NO_TL_MALLOC_FAST_PATH` - Causes `GC_malloc()`, `GC_malloc_atomic()` and
+`GC_malloc_client_kind()` (with `THREAD_LOCAL_ALLOC`) to call
+`GC_malloc_kind()`, which takes every object from the thread-local free list
+by `GC_FAST_MALLOC_GRANS()` in the non-inlined `GC_malloc_kind_tl_slow()`.
+By default, these functions inline the thread-local allocation, and an object
+of a nonempty thread-local free list is taken by an inline fast path.  It
+turns this speedup off.
 
 `GC_TL_REFILL_MAX=<value>` - Sets the alternate default value (1..32) of the
 maximum number of heap blocks taken by a single refill of a thread-local free
@@ -778,6 +779,21 @@ used or not.  A kind with a per-object descriptor in the type descriptor at
 a displacement bigger than a pointer (see `GC_DS_PER_OBJECT`) should not be
 among them, as the thread-local allocation does not record valid
 descriptors.  Has no effect unless `THREAD_LOCAL_ALLOC` is defined.
+
+`GC_TL_CLIENT_KIND=<n>` - Defines `GC_malloc_client_kind()`, which allocates
+an object of the kind numbered `n` as `GC_malloc_kind()` does.  If
+`THREAD_LOCAL_ALLOC` is defined and `GC_NO_TL_MALLOC_FAST_PATH` is not, then
+`n` is compiled into the inlined thread-local allocation as a constant, as
+`GC_malloc()` has the normal kind, otherwise the function calls
+`GC_malloc_kind()`.  The kind should be one made by the client (see
+`GC_new_kind()`), thus not below `GC_N_KINDS_INITIAL_VALUE` (4 if
+`GC_ATOMIC_UNCOLLECTABLE` is defined, else 3) and below `MAXOBJKINDS`, and
+below `THREAD_FREELISTS_KINDS` if `THREAD_LOCAL_ALLOC` is defined, so that its
+objects are allocated from thread-local free lists.  A static assertion checks
+the first two bounds in every build.  Another one checks the third bound only
+where `n` is compiled into the thread-local allocation: with
+`GC_NO_TL_MALLOC_FAST_PATH`, `GC_malloc_kind()` allocates an object of a kind
+not below `THREAD_FREELISTS_KINDS` from the global free lists instead.
 
 `GC_ALLOCD_BYTES_PER_FINALIZER=<value>` - Sets the alternate default value of
 `GC_allocd_bytes_per_finalizer` variable.

@@ -159,6 +159,12 @@ set(thread_freelists_kinds
     CACHE STRING
     "Number of object kinds with thread-local free lists, the kinds from 0 up, in range 2..24 (0 keeps the default of 3 with enable_disclaim, else 2)"
 )
+# Customize by passing "-Dtl_client_kind=<n>" in the command line.
+set(tl_client_kind
+    0
+    CACHE STRING
+    "Number of a kind made by the client which GC_malloc_client_kind allocates, in range 4..23 (3..23 with enable_atomic_uncollectable off), below thread_freelists_kinds with thread-local allocation (0 for none), a static assertion checks the exact range"
+)
 
 # Override the default build type to `RelWithDebInfo` (this instructs `cmake`
 # to pass `-O2 -g -DNDEBUG` options to the compiler by default).
@@ -395,6 +401,38 @@ if(thread_freelists_kinds)
         )
     endif()
     list(APPEND GC_DEFINITIONS THREAD_FREELISTS_KINDS=${thread_freelists_kinds})
+endif()
+
+if(tl_client_kind)
+    # The kinds below `GC_N_KINDS_INITIAL_VALUE` are predefined, and the value
+    # should be below `MAXOBJKINDS` (24 here, see `gc_priv.h` file).
+    if(enable_atomic_uncollectable)
+        set(first_client_kind 4)
+    else()
+        set(first_client_kind 3)
+    endif()
+    if(
+        NOT tl_client_kind MATCHES "^[1-9][0-9]*$"
+        OR tl_client_kind LESS first_client_kind
+        OR tl_client_kind GREATER 23
+    )
+        message(
+            FATAL_ERROR
+            "tl_client_kind should be in range ${first_client_kind}..23 (or 0 for none)"
+        )
+    endif()
+    # The kind should have thread-local free lists.
+    if(
+        enable_threads
+        AND enable_thread_local_alloc
+        AND NOT tl_client_kind LESS thread_freelists_kinds
+    )
+        message(
+            FATAL_ERROR
+            "tl_client_kind should be below thread_freelists_kinds"
+        )
+    endif()
+    list(APPEND GC_DEFINITIONS GC_TL_CLIENT_KIND=${tl_client_kind})
 endif()
 
 # Check whether `-lrt` linker option is needed to use `clock_gettime`.

@@ -108,6 +108,7 @@ pub fn build(b: *std.Build) void {
     const tl_refill_max = b.option(u32, "tl_refill_max", "Maximum number of heap blocks taken by a single refill of a thread-local free list, in range 1..32 (unset keeps the default of 1)");
     const tiny_freelists = b.option(u32, "tiny_freelists", "Number of tiny (thread-local) free lists per kind, i.e. objects of up to this number minus one granules use them (0 keeps the default)") orelse 0;
     const thread_freelists_kinds = b.option(u32, "thread_freelists_kinds", "Number of object kinds with thread-local free lists, the kinds from 0 up, in range 2..24 (0 keeps the default of 3 with enable_disclaim, else 2)") orelse 0;
+    const tl_client_kind = b.option(u32, "tl_client_kind", "Number of a kind made by the client which GC_malloc_client_kind allocates, in range 4..23 (3..23 with enable_atomic_uncollectable off), below thread_freelists_kinds with thread-local allocation (0 for none), a static assertion checks the exact range") orelse 0;
     const disable_realloc_free = b.option(bool, "disable_realloc_free", "Leave a small collectable object moved by GC_realloc to the collector instead of freeing it") orelse false;
     const disable_thread_local_warmup = b.option(bool, "disable_thread_local_warmup", "Let a thread use its thread-local free list of each size from its first allocation of that size") orelse false;
     const enable_gc_assertions = b.option(bool, "enable_gc_assertions", "Enable collector-internal assertion checking") orelse false;
@@ -471,6 +472,21 @@ pub fn build(b: *std.Build) void {
             @panic("thread_freelists_kinds should be in range 2..24 (or 0 for the default)");
         }
         flags.append(b.allocator, b.fmt("-D THREAD_FREELISTS_KINDS={d}", .{thread_freelists_kinds})) catch unreachable;
+    }
+
+    if (tl_client_kind != 0) {
+        // The kinds below `GC_N_KINDS_INITIAL_VALUE` are predefined, and
+        // the value should be below `MAXOBJKINDS` (24 here, see `gc_priv.h`
+        // file).
+        const first_client_kind: u32 = if (enable_atomic_uncollectable) 4 else 3;
+        if (tl_client_kind < first_client_kind or tl_client_kind > 23) {
+            std.debug.panic("tl_client_kind should be in range {d}..23 (or 0 for none)", .{first_client_kind});
+        }
+        // The kind should have thread-local free lists.
+        if (enable_threads and enable_thread_local_alloc and tl_client_kind >= thread_freelists_kinds) {
+            @panic("tl_client_kind should be below thread_freelists_kinds");
+        }
+        flags.append(b.allocator, b.fmt("-D GC_TL_CLIENT_KIND={d}", .{tl_client_kind})) catch unreachable;
     }
 
     if (tl_refill_max) |n| {

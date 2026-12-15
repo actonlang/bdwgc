@@ -116,6 +116,15 @@ GC_API void GC_CALL GC_generic_malloc_many(size_t /* `lb_adjusted` */,
 GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
     GC_malloc_kind(size_t /* `lb` */, int /* `kind` */);
 
+/**
+ * The same as `GC_malloc_kind(lb, k)` for the kind `k` that the collector
+ * is built for with `GC_TL_CLIENT_KIND` macro, a kind made by the client.
+ * The inlined thread-local allocation has `k` as a constant, as `GC_malloc`
+ * has the normal kind.  Defined only in such builds.
+ */
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind(size_t /* `lb` */);
+
 #ifdef GC_THREADS
 /* Same as `GC_malloc_kind` but uses only the global free-list. */
 GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL

@@ -370,8 +370,9 @@ GC_malloc_kind_tl_slow(size_t lb, int kind, void **tiny_fl)
 
 /*
  * The thread-local allocation of an object of the given `kind`.  Inlined
- * into `GC_malloc_kind()`, `GC_malloc()` and `GC_malloc_atomic()`, thus
- * the checks of `kind` are done at compile time in the latter two.  If
+ * into `GC_malloc_kind()`, `GC_malloc()`, `GC_malloc_atomic()` and (if
+ * `GC_TL_CLIENT_KIND` macro is defined) `GC_malloc_client_kind()`, thus
+ * the checks of `kind` are done at compile time in the latter ones.  If
  * `GC_NO_TL_MALLOC_FAST_PATH` macro is defined, then only
  * `GC_malloc_kind()` uses it, and it always calls the slow path.
  */
@@ -457,6 +458,19 @@ GC_malloc(size_t lb)
   /* Allocate `lb` bytes of composite (pointer-containing) data. */
   return malloc_kind_tl(lb, NORMAL);
 }
+
+#    ifdef GC_TL_CLIENT_KIND
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind(size_t lb)
+{
+  /* The kind should be one made by the client. */
+  GC_STATIC_ASSERT(GC_TL_CLIENT_KIND >= GC_N_KINDS_INITIAL_VALUE
+                   && GC_TL_CLIENT_KIND < MAXOBJKINDS);
+  /* The kind should have thread-local free lists. */
+  GC_STATIC_ASSERT(GC_TL_CLIENT_KIND < THREAD_FREELISTS_KINDS);
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND);
+}
+#    endif
 #  endif
 
 #  ifdef THREAD_GCJ_FREELISTS

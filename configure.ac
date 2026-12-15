@@ -1287,6 +1287,57 @@ if test -n "${enable_thread_freelists_kinds}" \
        lists.])
 fi
 
+AC_ARG_ENABLE(tl-client-kind,
+    [AS_HELP_STRING([--enable-tl-client-kind=N],
+                    [define GC_malloc_client_kind() to allocate objects of
+                     the kind N made by the client (N in range 4..23, from 3
+                     with --disable-atomic-uncollectible and up to 15 with
+                     --with-cross-host, below the value of
+                     --enable-thread-freelists-kinds with thread-local
+                     allocation, a static assertion checks the exact
+                     range)])])
+if test -n "${enable_tl_client_kind}" \
+        -a "${enable_tl_client_kind}" != no; then
+  dnl The kinds below `GC_N_KINDS_INITIAL_VALUE` are predefined, and there
+  dnl are `MAXOBJKINDS` (24, or 16 with `SMALL_CONFIG` defined for a cross
+  dnl host above, see `gc_priv.h` file) kinds at most.
+  first_client_kind=4
+  if test x"$enable_atomic_uncollectible" = x"no"; then
+    first_client_kind=3
+  fi
+  last_client_kind=23
+  if test -n "${with_cross_host}"; then
+    last_client_kind=15
+  fi
+  case "${enable_tl_client_kind}" in
+    [[1-9]] | 1[[0-9]] | 2[[0-3]])
+      tl_client_kind_value=${enable_tl_client_kind}
+      ;;
+    *)
+      tl_client_kind_value=0
+      ;;
+  esac
+  if test $tl_client_kind_value -lt $first_client_kind \
+          -o $tl_client_kind_value -gt $last_client_kind; then
+    AC_MSG_ERROR([--enable-tl-client-kind should be in range
+                  ${first_client_kind}..${last_client_kind}])
+  fi
+  dnl The kind should have thread-local free lists.  The value of
+  dnl --enable-thread-freelists-kinds is in range 2..24 if given.
+  if test x$use_thread_local_alloc != xno; then
+    if test -z "${enable_thread_freelists_kinds}" \
+            -o "${enable_thread_freelists_kinds}" = no \
+       || test "${enable_tl_client_kind}" -ge \
+               "${enable_thread_freelists_kinds}"; then
+      AC_MSG_ERROR([--enable-tl-client-kind should be below the value
+                    of --enable-thread-freelists-kinds])
+    fi
+  fi
+  AC_DEFINE_UNQUOTED([GC_TL_CLIENT_KIND], [${enable_tl_client_kind}],
+      [Number of the kind made by the client which GC_malloc_client_kind()
+       allocates.])
+fi
+
 AC_ARG_ENABLE(handle-fork,
     [AS_HELP_STRING([--enable-handle-fork[=yes|no|auto|manual]],
         [attempt to ensure a usable collector after fork() in multi-threaded

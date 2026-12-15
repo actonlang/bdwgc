@@ -450,6 +450,17 @@ GC_malloc(size_t lb)
   /* Allocate `lb` bytes of composite (pointer-containing) data. */
   return GC_malloc_kind(lb, NORMAL);
 }
+
+#  ifdef GC_TL_CLIENT_KIND
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind(size_t lb)
+{
+  /* The kind should be one made by the client. */
+  GC_STATIC_ASSERT(GC_TL_CLIENT_KIND >= GC_N_KINDS_INITIAL_VALUE
+                   && GC_TL_CLIENT_KIND < MAXOBJKINDS);
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND);
+}
+#  endif
 #endif
 
 GC_API GC_ATTR_MALLOC void *GC_CALL

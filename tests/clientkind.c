@@ -32,6 +32,11 @@
  * list is refilled with a whole block of objects), and the thread-local
  * warm-up is off.  Skipped in the manual VDB mode, as the test of the
  * thread-local warm-up is.
+ * Where `GC_TL_CLIENT_KIND` is defined, the test also makes the kinds up
+ * to that number, and checks that `GC_malloc_client_kind()` allocates
+ * cleared objects of that kind from the same free lists as
+ * `GC_malloc_kind()` with that kind: thread-local ones in the builds with
+ * thread-local allocation, otherwise global ones.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -60,7 +65,7 @@
  * The heap expansion in advance, enough for the refills of the checks,
  * each of up to 32 of the biggest heap blocks (64 KB).
  */
-#define HEAP_RESERVE_BYTES (2 * 32 * 64 * 1024)
+#define HEAP_RESERVE_BYTES (3 * 32 * 64 * 1024)
 
 /*
  * The type of the objects of the kind: the size of an object and the
@@ -121,11 +126,52 @@ first_allocation_local(int kind)
   return 0;
 }
 
+#ifdef GC_TL_CLIENT_KIND
+/*
+ * Allocate an object by `GC_malloc_client_kind()`, and one of the same
+ * size by `GC_malloc_kind()` with `GC_TL_CLIENT_KIND`, check that both
+ * are of that kind and the first one is cleared, and return whether the
+ * first one is allocated from a thread-local free list, which then holds
+ * the second one too.  The objects are a granule bigger than those of
+ * `first_allocation_local()`, so that their free lists are not taken yet.
+ */
+static int
+client_kind_first_allocation_local(void)
+{
+  size_t lb = obj_type.size + GC_GRANULE_BYTES;
+  size_t bytes0 = GC_get_total_bytes();
+  struct obj_s *p = (struct obj_s *)checked(GC_malloc_client_kind(lb));
+  size_t bytes1 = GC_get_total_bytes();
+  struct obj_s *q
+      = (struct obj_s *)checked(GC_malloc_kind(lb, GC_TL_CLIENT_KIND));
+  size_t bytes2 = GC_get_total_bytes();
+  size_t i;
+
+  CHECK(GC_get_kind_and_size(p, NULL) == GC_TL_CLIENT_KIND);
+  CHECK(GC_get_kind_and_size(q, NULL) == GC_TL_CLIENT_KIND);
+  for (i = 0; i < lb / sizeof(GC_word); i++) {
+    CHECK(0 == ((GC_word *)p)[i]);
+  }
+  p->type = &obj_type;
+  q->type = &obj_type;
+  if (bytes1 - bytes0 > GC_size(p)) {
+    CHECK(bytes2 == bytes1);
+    return 1;
+  }
+  CHECK(bytes1 - bytes0 == GC_size(p));
+  CHECK(bytes2 - bytes1 == GC_size(q));
+  return 0;
+}
+#endif
+
 int
 main(void)
 {
   GC_word bm[GC_BITMAP_SIZE(struct obj_s)] = { 0 };
   int kind, normal_local, kind_local, local;
+#ifdef GC_TL_CLIENT_KIND
+  int client_kind;
+#endif
 
   GC_set_no_thread_local_warmup(1);
   GC_INIT();
@@ -136,6 +182,14 @@ main(void)
   kind = (int)GC_new_kind(GC_new_free_list(), PER_OBJECT_DESCR, 0, 1);
   printf("Kind %d made after the predefined kinds\n", kind);
   CHECK(GC_N_KINDS_INITIAL_VALUE == kind);
+#ifdef GC_TL_CLIENT_KIND
+  /* Make the kinds up to the one of `GC_malloc_client_kind()`. */
+  client_kind = kind;
+  while (client_kind < GC_TL_CLIENT_KIND) {
+    client_kind = (int)GC_new_kind(GC_new_free_list(), PER_OBJECT_DESCR, 0, 1);
+  }
+  CHECK(GC_TL_CLIENT_KIND == client_kind);
+#endif
   GC_set_bit(bm, GC_OFFSETOF_IN_PTRS(struct obj_s, p));
   obj_type.descr = GC_make_descriptor(bm, GC_SIZEOF_IN_PTRS(struct obj_s));
 #if !defined(THREAD_LOCAL_ALLOC)
@@ -163,6 +217,16 @@ main(void)
          local ? "thread-local" : "global",
          kind_local ? "thread-local" : "global");
   CHECK(local == kind_local);
+#ifdef GC_TL_CLIENT_KIND
+  local = client_kind_first_allocation_local();
+  printf("GC_malloc_client_kind() allocated kind %d from %s free lists\n",
+         client_kind, local ? "thread-local" : "global");
+#  ifdef THREAD_LOCAL_ALLOC
+  CHECK(local);
+#  else
+  CHECK(!local);
+#  endif
+#endif
   GC_enable();
   printf("SUCCEEDED\n");
   return 0;
