@@ -1175,6 +1175,10 @@ if(BUILD_TESTING)
     target_link_libraries(allocbudgettest PRIVATE gc gc_build_flags)
     add_test(NAME allocbudgettest COMMAND allocbudgettest)
 
+    add_executable(bitmapmarktest tests/bitmapmark.c ${NODIST_SRC})
+    target_link_libraries(bitmapmarktest PRIVATE gc gc_build_flags)
+    add_test(NAME bitmapmarktest COMMAND bitmapmarktest)
+
     # The test includes the collector source instead of linking `gc`.
     add_executable(chunkstarttest tests/chunkstart.c ${NODIST_SRC})
     if(MSVC)

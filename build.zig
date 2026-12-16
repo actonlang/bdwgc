@@ -823,6 +823,7 @@ pub fn build(b: *std.Build) void {
     }
     addTest(b, gc, test_step, flags, "abandonedmarktest", "tests/abandonedmark.c");
     addTest(b, gc, test_step, flags, "allocbudgettest", "tests/allocbudget.c");
+    addTest(b, gc, test_step, flags, "bitmapmarktest", "tests/bitmapmark.c");
     // `chunkstarttest` includes the collector source, thus it is not linked
     // with `gc` library.
     addTestExt(b, gc, test_step, flags, "chunkstarttest", "tests/chunkstart.c", .{

@@ -44,6 +44,11 @@ check_PROGRAMS += allocbudgettest
 allocbudgettest_SOURCES = tests/allocbudget.c
 allocbudgettest_LDADD = $(test_ldadd)
 
+TESTS += bitmapmarktest$(EXEEXT)
+check_PROGRAMS += bitmapmarktest
+bitmapmarktest_SOURCES = tests/bitmapmark.c
+bitmapmarktest_LDADD = $(test_ldadd)
+
 # The test includes the collector source instead of linking `libgc`.
 TESTS += chunkstarttest$(EXEEXT)
 check_PROGRAMS += chunkstarttest
@@ -488,6 +493,7 @@ check-without-test-driver: $(TESTS)
 	./gctest$(EXEEXT)
 	./abandonedmarktest$(EXEEXT)
 	./allocbudgettest$(EXEEXT)
+	./bitmapmarktest$(EXEEXT)
 	./chunkstarttest$(EXEEXT)
 	./cpucounttest$(EXEEXT)
 	./clientkindtest$(EXEEXT)
