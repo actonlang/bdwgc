@@ -223,6 +223,9 @@ jobs:
           version: ${{ matrix.zig_version }}
 
       - name: Build and run tests
+        # This step gives five kinds thread-local free lists, the other steps
+        # twelve, so that the tests allocate objects of the client kinds after
+        # kind 4 both from global and from thread-local free lists.
         run: >
           zig build
           -Dblock_size=${{ matrix.block_size }}
@@ -253,7 +256,7 @@ jobs:
           -Denable_mark_range_stealing
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtl_client_kind=4
           -Dtl_refill_max=16
           test;
@@ -282,7 +285,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dlinkage=static
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtiny_freelists=129
           -Dtl_client_kind=4
           -Dtl_refill_max=16
@@ -307,7 +310,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dlinkage=static
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtiny_freelists=129
           -Dtl_client_kind=4
           -Dtl_refill_max=16
@@ -328,7 +331,7 @@ jobs:
           -Denable_mark_range_stealing
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
@@ -345,7 +348,7 @@ jobs:
           -Denable_mark_range_stealing
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
@@ -366,7 +369,7 @@ jobs:
           -Denable_mark_range_stealing
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
@@ -387,7 +390,7 @@ jobs:
           -Denable_mark_range_stealing
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtl_client_kind=4
           -Dtl_refill_max=16
           test
@@ -410,7 +413,7 @@ jobs:
           -Denable_werror
           -Dinitial_mark_stack_size=1048576
           -Dlinkage=static
-          -Dthread_freelists_kinds=5
+          -Dthread_freelists_kinds=12
           -Dtiny_freelists=129
           -Dtl_client_kind=4
           -Dtl_refill_max=16
