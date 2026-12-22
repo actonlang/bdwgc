@@ -705,6 +705,12 @@ tlfs_prepare(void)
 {
   void *p;
 
+  /*
+   * With no free heap block, a refill of a new size takes a single
+   * object, and the free list stays empty.  Make room for the blocks of
+   * the refills below.
+   */
+  CHECK(GC_expand_hp(8 * HBLKSIZE));
   /* Fill the thread-local free list of the size; keep one object. */
   g_obj = GC_MALLOC(sizeof(struct tl));
   CHECK(g_obj != NULL);
