@@ -83,6 +83,22 @@ struct thread_local_freelists {
 #  endif
 
   /*
+   * The bits of the free lists which the thread may have refilled since
+   * they were initialized: bit `kind` for those of `_freelists[kind]`, and
+   * `GCJ_USED_BIT` for `gcj_freelists`.  Only `GC_malloc_kind_tl_slow()`
+   * and `GC_gcj_malloc()` refill them, and they set the bit first, thus the
+   * free lists of the other bits hold no objects, and the marking of the
+   * free lists and the drop of the stale ones skip those.  Code that
+   * refills a thread-local free list elsewhere must set its bit first.
+   * Written only by the owner thread.  The collector reads it with the
+   * world stopped, atomically, as it reads the free-list heads.
+   */
+  volatile AO_t used_kinds;
+#  ifdef THREAD_GCJ_FREELISTS
+#    define GCJ_USED_BIT ((AO_t)1 << THREAD_FREELISTS_KINDS)
+#  endif
+
+  /*
    * The lowest byte of `GC_gc_no` at the latest drop of the stale free
    * lists of this thread (see `GC_drop_stale_tl_free_lists()`).
    */
@@ -191,7 +207,8 @@ GC_INNER void GC_destroy_thread_local(GC_tlfs p);
  * lists explicitly, since the link field is often invisible to the marker,
  * and the marker does not scan the free-list structures.  It knows how to
  * find all threads; we take care of an individual thread free-list
- * structure.
+ * structure.  Only the free lists of the bits set in `used_kinds` are
+ * visited.
  */
 GC_INNER void GC_mark_thread_local_fls_for(GC_tlfs p);
 

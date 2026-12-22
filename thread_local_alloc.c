@@ -44,6 +44,18 @@ GC_reset_thread_local_initialization(void)
 #    if !defined(USE_COMPILER_TLS) && !defined(USE_WIN32_COMPILER_TLS)
   keys_initialized = FALSE;
 #    endif
+#    if !defined(USE_PTHREAD_SPECIFIC) && !defined(USE_WIN32_SPECIFIC)
+  /*
+   * `GC_get_tlfs()` returns `NULL` for the zero key, thus the next
+   * allocation of the calling thread takes the global path, which
+   * initializes the collector.  With the old key, the thread-local slow
+   * path would set the bit of the kind in `used_kinds`, then initialize
+   * the collector in the refill of the free list.  The initialization
+   * clears the mask, thus the collections would skip the refilled list,
+   * and free the objects on it, until the thread sets the bit again.
+   */
+  GC_thread_key = 0;
+#    endif
   /* TODO: Dispose resources associated with `GC_thread_key`. */
 }
 #  endif
@@ -78,6 +90,9 @@ init_freelists(GC_tlfs p)
   BZERO(p->gcj_refill, sizeof(p->gcj_refill));
 #  endif
   BZERO(p->refill, sizeof(p->refill));
+  /* The mask has a bit for each kind, and one more for `gcj_freelists`. */
+  GC_STATIC_ASSERT(THREAD_FREELISTS_KINDS < sizeof(AO_t) * 8);
+  p->used_kinds = 0;
   p->stale_drop_gc_no = 0;
 }
 
@@ -316,6 +331,7 @@ GC_drop_stale_tl_free_lists(void)
 {
   GC_tlfs p = (GC_tlfs)GC_get_tlfs();
   unsigned char gc_no = (unsigned char)GC_gc_no;
+  AO_t used_kinds;
   int kind;
 
   GC_ASSERT(I_HOLD_LOCK());
@@ -327,36 +343,69 @@ GC_drop_stale_tl_free_lists(void)
       || p->stale_drop_gc_no == gc_no)
     return;
   p->stale_drop_gc_no = gc_no;
+  /* The free lists of a bit not set in `used_kinds` hold no objects. */
+  used_kinds = p->used_kinds;
   for (kind = 0; kind < THREAD_FREELISTS_KINDS; ++kind) {
     /*
      * The mark bits of uncollectable objects are never cleared by the
      * collector, thus the dropped ones would never be reclaimed.
      */
-    if (!IS_UNCOLLECTABLE(kind))
+    if (((used_kinds >> kind) & 1) != 0 && !IS_UNCOLLECTABLE(kind))
       drop_stale_freelists(p->_freelists[kind], p->refill[kind], 0, gc_no,
                            kind);
   }
 #  ifdef THREAD_GCJ_FREELISTS
   /* The zero-sized `gcj` free list holds `ERROR_FL` value. */
-  drop_stale_freelists(p->gcj_freelists, p->gcj_refill, 1, gc_no, GC_gcj_kind);
+  if ((used_kinds & GCJ_USED_BIT) != 0)
+    drop_stale_freelists(p->gcj_freelists, p->gcj_refill, 1, gc_no,
+                         GC_gcj_kind);
 #  endif
 }
 
 /*
+ * Set `bit` in `used_kinds` of `p`, the free lists of the current thread,
+ * before a free list of that bit may be refilled.  The mask is written
+ * only if the bit is clear, as its cache line may hold the free-list heads
+ * of another thread, which that thread writes on its allocations.  The
+ * store is atomic, as the collector loads the mask atomically.
+ */
+GC_INLINE void
+set_used_bit(GC_tlfs p, AO_t bit)
+{
+  AO_t used_kinds = p->used_kinds;
+
+  if ((used_kinds & bit) == 0)
+    AO_store(&p->used_kinds, used_kinds | bit);
+}
+
+/*
  * The slow path of `malloc_kind_tl()`: the size is too big for the
- * thread-local free lists, or the free list is empty or holds a counter,
- * or the free-list entry should be dirtied manually.  If
- * `GC_NO_TL_MALLOC_FAST_PATH` macro is defined, then every allocation takes
- * this path.  `tiny_fl` is the thread-local free-list array of `kind`.  Not
- * inlined, so that the fast path does not need a stack frame to preserve its
- * arguments across the calls made here.
+ * thread-local free lists, or the free list is empty or holds a counter.
+ * If `GC_NO_TL_MALLOC_FAST_PATH` macro is defined, then every allocation
+ * takes this path.  `tiny_fl` is the thread-local free-list array of
+ * `kind`.  The free lists of the thread are found from it, so that the
+ * fast path compiles to the same code as without the `used_kinds` mask.
+ * Not inlined, so that the fast path does not need a stack frame to
+ * preserve its arguments across the calls made here.
  */
 STATIC GC_ATTR_NOINLINE void *
 GC_malloc_kind_tl_slow(size_t lb, int kind, void **tiny_fl)
 {
   size_t lg = ALLOC_REQUEST_GRANS(lb);
+  GC_tlfs p;
   void *result;
 
+  p = (GC_tlfs)((ptr_t)tiny_fl - (size_t)kind * sizeof(p->_freelists[0])
+                - offsetof(struct thread_local_freelists, _freelists));
+  GC_ASSERT(GC_is_thread_tsd_valid(p));
+  /*
+   * The free list of the size may be refilled below, so the kind is
+   * recorded first: no collection skips it while the list holds objects.
+   * An object too big for the free lists is allocated globally and leaves
+   * the mask as is.
+   */
+  if (lg < GC_TINY_FREELISTS)
+    set_used_bit(p, (AO_t)1 << kind);
   GC_FAST_MALLOC_GRANS(
       result, lg, tiny_fl, DIRECT_GRANULES, kind,
       GC_malloc_kind_global(lb, kind),
@@ -478,6 +527,7 @@ GC_API GC_ATTR_MALLOC void *GC_CALL
 GC_gcj_malloc(size_t lb, const void *vtable_ptr)
 {
   void *result;
+  GC_tlfs p;
   void **tiny_fl;
   size_t lg;
 
@@ -516,8 +566,18 @@ GC_gcj_malloc(size_t lb, const void *vtable_ptr)
   if (UNLIKELY(GC_incremental))
     return GC_core_gcj_malloc(lb, vtable_ptr, 0 /* `flags` */);
 
-  tiny_fl = ((GC_tlfs)GC_getspecific(GC_thread_key))->gcj_freelists;
+  p = (GC_tlfs)GC_getspecific(GC_thread_key);
+  tiny_fl = p->gcj_freelists;
   lg = ALLOC_REQUEST_GRANS(lb);
+  /*
+   * If the free list holds no objects, then `GC_FAST_MALLOC_GRANS()` may
+   * refill it below, thus the use of `gcj_freelists` is recorded first.
+   * The test is that of the macro for a nonempty free list, so that the
+   * allocation from one does not read the mask.
+   */
+  if (lg < GC_TINY_FREELISTS
+      && ADDR(tiny_fl[lg]) <= DIRECT_GRANULES + GC_TINY_FREELISTS + 1)
+    set_used_bit(p, GCJ_USED_BIT);
 
   /*
    * The provided `default_expr` below forces the initialization of the
@@ -547,12 +607,14 @@ GC_gcj_malloc(size_t lb, const void *vtable_ptr)
 GC_INNER void
 GC_mark_thread_local_fls_for(GC_tlfs p)
 {
-  int j;
+  /* Load the mask atomically, as the free-list heads below. */
+  AO_t used_kinds = AO_load(&p->used_kinds);
+  int kind, j;
 
-  for (j = 0; j < GC_TINY_FREELISTS; ++j) {
-    int kind;
-
-    for (kind = 0; kind < THREAD_FREELISTS_KINDS; ++kind) {
+  for (kind = 0; kind < THREAD_FREELISTS_KINDS; ++kind) {
+    if (((used_kinds >> kind) & 1) == 0)
+      continue;
+    for (j = 0; j < GC_TINY_FREELISTS; ++j) {
       /*
        * Load the pointer atomically as it might be updated concurrently
        * by `GC_FAST_MALLOC_GRANS()`.
@@ -562,19 +624,26 @@ GC_mark_thread_local_fls_for(GC_tlfs p)
       if (ADDR(q) > HBLKSIZE)
         GC_set_fl_marks(q);
     }
+  }
 #  ifdef THREAD_GCJ_FREELISTS
-    if (LIKELY(j > 0)) {
+  if ((used_kinds & GCJ_USED_BIT) != 0) {
+    /* The zero-sized `gcj` free list holds `ERROR_FL` value. */
+    for (j = 1; j < GC_TINY_FREELISTS; ++j) {
       ptr_t q = GC_cptr_load((volatile ptr_t *)&p->gcj_freelists[j]);
 
       if (ADDR(q) > HBLKSIZE)
         GC_set_fl_marks(q);
     }
-#  endif
   }
+#  endif
 }
 
 #  if defined(GC_ASSERTIONS)
-/* Check that all thread-local free-lists in `p` are completely marked. */
+/*
+ * Check that all thread-local free-lists in `p` are completely marked.
+ * Every free list is checked, also those which
+ * `GC_mark_thread_local_fls_for()` skips.
+ */
 void
 GC_check_tls_for(GC_tlfs p)
 {

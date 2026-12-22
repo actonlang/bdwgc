@@ -714,10 +714,12 @@ tlfs_prepare(void)
     CHECK(p != NULL);
   } while (HBLKPTR(p) == HBLKPTR(g_obj));
   /*
-   * Fill a thread-local free list that the root push walks after that one,
-   * so that the stale pointers of the walk point into another block.
+   * Fill a thread-local free list of the same kind and a bigger size, which
+   * the root push walks after that one (it walks the lists of a kind by
+   * increasing size), so that the stale pointers of the walk point into
+   * another block.
    */
-  CHECK(GC_MALLOC_ATOMIC(2 * sizeof(struct tl)) != NULL);
+  CHECK(GC_MALLOC(2 * sizeof(struct tl)) != NULL);
 }
 
 static GC_ATTR_NOINLINE void
