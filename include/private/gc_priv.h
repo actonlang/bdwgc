@@ -3104,14 +3104,17 @@ GC_INNER GC_bool GC_alloc_valid_ds_bitmap(hdr *hhdr);
 GC_INNER void GC_free_valid_ds_bitmap(hdr *hhdr);
 
 /*
- * Is this a negative descriptor with an offset larger than a pointer size?
- * (A valid negative `GC_DS_PER_OBJECT` descriptor is the only kind that has
- * a negative numeric value, so a single signed comparison suffices to
- * identify those with an offset larger than a pointer size.)
+ * Is this a negative `GC_DS_PER_OBJECT` descriptor with an offset larger
+ * than a pointer size?  Of the `GC_DS_PER_OBJECT` descriptors, a single
+ * signed comparison identifies those.  The tag is checked too, as other
+ * descriptors may be negative: a `GC_DS_BITMAP` one is if the first word
+ * of the object is a pointer.
  */
-#define IS_INDIR_PER_OBJ_DESCR(d) \
-  ((GC_signed_word)(d)            \
-   <= -(int)sizeof(ptr_t) - (GC_INDIR_PER_OBJ_BIAS - GC_DS_PER_OBJECT + 1))
+#define IS_INDIR_PER_OBJ_DESCR(d)         \
+  (((d) & GC_DS_TAGS) == GC_DS_PER_OBJECT \
+   && (GC_signed_word)(d)                 \
+          <= -(int)sizeof(ptr_t)          \
+                 - (GC_INDIR_PER_OBJ_BIAS - GC_DS_PER_OBJECT + 1))
 
 #ifdef MARK_BIT_PER_OBJ
 /*
