@@ -65,7 +65,6 @@ STATIC volatile pthread_t GC_nacl_thread_parker = -1;
 
 STATIC __thread int GC_nacl_thread_idx = -1;
 
-/* TODO: Use `GC_get_tlfs()` instead. */
 STATIC __thread GC_thread GC_nacl_gc_thread_self = NULL;
 
 volatile int GC_nacl_thread_parked[MAX_NACL_GC_THREADS];

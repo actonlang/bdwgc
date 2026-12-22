@@ -475,23 +475,6 @@ check_pending(void)
 
 #  if defined(GC_PTHREADS) && !defined(GC_WIN32_THREADS) \
       && defined(THREAD_LOCAL_ALLOC)
-/* Is `p` inside the thread-local free-list heads of some thread? */
-static GC_bool
-in_tlfs(ptr_t p)
-{
-  int i;
-  GC_thread t;
-
-  for (i = 0; i < THREAD_TABLE_SZ; ++i) {
-    for (t = GC_threads[i]; t != NULL; t = t->tm.next) {
-      if (ADDR_GE(p, (ptr_t)&t->tlfs)
-          && ADDR_LT(p, (ptr_t)&t->tlfs + sizeof(t->tlfs)))
-        return TRUE;
-    }
-  }
-  return FALSE;
-}
-
 /* Is `obj` on a thread-local free list of `kind` and size `lg`? */
 static GC_bool
 on_tl_free_list(ptr_t obj, int kind, size_t lg)
@@ -503,7 +486,7 @@ on_tl_free_list(ptr_t obj, int kind, size_t lg)
     return FALSE;
   for (i = 0; i < THREAD_TABLE_SZ; ++i) {
     for (t = GC_threads[i]; t != NULL; t = t->tm.next) {
-      ptr_t q = (ptr_t)t->tlfs._freelists[kind][lg];
+      ptr_t q = (ptr_t)t->tlfs->_freelists[kind][lg];
 
       for (; ADDR(q) > HBLKSIZE; q = (ptr_t)obj_link(q)) {
         if (q == obj)
@@ -514,7 +497,6 @@ on_tl_free_list(ptr_t obj, int kind, size_t lg)
   return FALSE;
 }
 #  else
-#    define in_tlfs(p) FALSE
 #    define on_tl_free_list(obj, kind, lg) FALSE
 #  endif
 
@@ -563,8 +545,7 @@ check_word(ptr_t obj, const hdr *hhdr, ptr_t slot)
     return;
   if (obj_marked(ADDR(base)))
     return;
-  /* The heads of the thread-local free lists are marked directly. */
-  if (in_tlfs(slot) || obj_on_free_list(obj, hhdr))
+  if (obj_on_free_list(obj, hhdr))
     return;
   thdr = HDR(base);
   if (n_cands >= WBAR_MAX_CAND) {

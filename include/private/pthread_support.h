@@ -316,7 +316,17 @@ struct GC_Thread_Rep {
 #  endif
 
 #  ifdef THREAD_LOCAL_ALLOC
-  struct thread_local_freelists tlfs GC_ATTR_PTRT_ALIGNED;
+  /*
+   * The thread-local free lists of the thread.  Every collection marks
+   * the objects of the lists explicitly, following their links, with the
+   * world stopped, before its marking completes (see
+   * `GC_mark_thread_local_free_lists()`).  A free object holds no other
+   * pointer to keep, thus the lists need no scan by the marker, and they
+   * are in memory which the marker does not scan: a pointer-free object,
+   * which this pointer keeps alive, or (for the first thread and the
+   * threads of `dll_thread_table`) static memory excluded from the roots.
+   */
+  GC_tlfs tlfs;
 #  endif
 
 #  ifdef NACL
@@ -511,8 +521,8 @@ GC_INNER GC_thread GC_win32_dll_lookup_thread(thread_id_t id);
 
 #      ifdef THREAD_LOCAL_ALLOC
 /*
- * Invoked from `GC_mark_thread_local_free_lists()` to explicitly mark `tlfs`
- * field of `dll_thread_table[]`.
+ * Invoked from `GC_mark_thread_local_free_lists()` to explicitly mark the
+ * thread-local free lists of the threads of `dll_thread_table[]`.
  */
 GC_INNER void GC_mark_dll_thread_tlfs(void);
 #      endif

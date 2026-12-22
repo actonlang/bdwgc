@@ -195,6 +195,14 @@ GC_started_thread_while_stopped(void)
  */
 static volatile struct GC_Thread_Rep dll_thread_table[MAX_THREADS];
 static struct GC_StackContext_Rep dll_crtn_table[MAX_THREADS];
+#    ifdef THREAD_LOCAL_ALLOC
+/*
+ * The free lists of the threads of `dll_thread_table`, by the same index.
+ * Excluded from the static roots by `GC_thr_init()`.
+ */
+static struct thread_local_freelists
+    dll_tlfs_table[MAX_THREADS] GC_ATTR_PTRT_ALIGNED;
+#    endif
 #  endif
 
 GC_INNER GC_thread
@@ -272,6 +280,9 @@ GC_register_my_thread_inner(const struct GC_stack_base *sb,
     }
     me = (GC_thread)(dll_thread_table + i);
     me->crtn = &dll_crtn_table[i];
+#    ifdef THREAD_LOCAL_ALLOC
+    me->tlfs = &dll_tlfs_table[i];
+#    endif
     GC_ASSERT(!me->pending_delete_thread);
   } else
 #  endif
@@ -368,11 +379,12 @@ GC_mark_dll_thread_tlfs(void)
   int i, my_max = GC_get_max_thread_index();
 
   for (i = 0; i <= my_max; i++) {
-    if (AO_load_acquire(&dll_thread_table[i].tm.in_use)) {
-      GC_thread p = (/* no volatile */ GC_thread)(dll_thread_table + i);
-
-      GC_mark_thread_local_fls_for(&p->tlfs);
-    }
+    /*
+     * The free lists are found by the index of the entry, since a thread
+     * which is being registered may have set `in_use` but not `tlfs` yet.
+     */
+    if (AO_load_acquire(&dll_thread_table[i].tm.in_use))
+      GC_mark_thread_local_fls_for(&dll_tlfs_table[i]);
   }
 }
 #    endif
@@ -749,7 +761,7 @@ GC_start_world(void)
         if (p->pending_delete_thread) {
           p->pending_delete_thread = FALSE;
 #    ifdef THREAD_LOCAL_ALLOC
-          GC_destroy_thread_local(&p->tlfs);
+          GC_destroy_thread_local(p->tlfs);
 #    endif
           GC_delete_thread(p);
         }
@@ -2013,6 +2025,16 @@ GC_thr_init(void)
   /* Set `isWow64` flag. */
   isWow64 = is_wow64_process(hK32);
 #  endif
+#  if defined(HAS_WIN32_THREADS_DISCOVERY) && defined(THREAD_LOCAL_ALLOC)
+  /*
+   * The free lists of the threads of `dll_thread_table` need no scan (see
+   * the `tlfs` field of `GC_Thread_Rep`).  This runs once per
+   * initialization of the collector, as `GC_deinit()` clears the exclusion
+   * table.
+   */
+  GC_exclude_static_roots_inner(
+      (ptr_t)dll_tlfs_table, (ptr_t)dll_tlfs_table + sizeof(dll_tlfs_table));
+#  endif
   /* Add the initial thread, so we can stop it. */
   sb.mem_base = GC_stackbottom;
   GC_ASSERT(sb.mem_base != NULL);
@@ -2186,7 +2208,7 @@ GC_DllMain(HINSTANCE inst, ULONG reason, LPVOID reserved)
         DETACH_THREAD_UNLOCK();
         if (LIKELY(t != NULL)) {
 #    ifdef THREAD_LOCAL_ALLOC
-          GC_destroy_thread_local_async(&t->tlfs, TRUE);
+          GC_destroy_thread_local_async(t->tlfs, TRUE);
 #    endif
           GC_delete_thread(t);
         }

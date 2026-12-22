@@ -313,7 +313,7 @@ GC_mark_thread_local_free_lists(void)
   for (i = 0; i < THREAD_TABLE_SZ; ++i) {
     for (p = GC_threads[i]; p != NULL; p = p->tm.next) {
       if (!KNOWN_FINISHED(p))
-        GC_mark_thread_local_fls_for(&p->tlfs);
+        GC_mark_thread_local_fls_for(p->tlfs);
     }
   }
 }
@@ -337,7 +337,7 @@ GC_check_tls(void)
   for (i = 0; i < THREAD_TABLE_SZ; ++i) {
     for (p = GC_threads[i]; p != NULL; p = p->tm.next) {
       if (!KNOWN_FINISHED(p))
-        GC_check_tls_for(&p->tlfs);
+        GC_check_tls_for(p->tlfs);
     }
   }
 #      if defined(USE_CUSTOM_SPECIFIC)
@@ -862,6 +862,13 @@ GC_INNER GC_thread GC_threads[THREAD_TABLE_SZ] = { NULL };
  */
 static struct GC_StackContext_Rep first_crtn;
 static struct GC_Thread_Rep first_thread;
+#  ifdef THREAD_LOCAL_ALLOC
+/*
+ * The free lists of the first thread.  `GC_new_thread()` excludes them
+ * from the static roots.
+ */
+static struct thread_local_freelists first_tlfs GC_ATTR_PTRT_ALIGNED;
+#  endif
 
 #  ifndef GC_NO_DEINIT
 GC_INNER void
@@ -870,6 +877,13 @@ GC_reset_threads(void)
   BZERO(GC_threads, sizeof(GC_threads));
   BZERO(&first_crtn, sizeof(first_crtn));
   BZERO(&first_thread, sizeof(first_thread));
+#    ifdef THREAD_LOCAL_ALLOC
+  /*
+   * A collection may mark the free lists of the first thread before they
+   * are initialized again (see `GC_init_parallel()`).
+   */
+  BZERO(&first_tlfs, sizeof(first_tlfs));
+#    endif
 }
 #  endif
 
@@ -878,6 +892,10 @@ GC_reset_threads(void)
  * registration is ongoing.  Protected by the allocator lock.
  */
 static GC_stack_context_t saved_crtn = NULL;
+#  ifdef THREAD_LOCAL_ALLOC
+/* The same as `saved_crtn` but for the free lists of the thread. */
+static GC_tlfs saved_tlfs = NULL;
+#  endif
 
 GC_INNER void
 GC_push_thread_structures(void)
@@ -902,6 +920,9 @@ GC_push_thread_structures(void)
 #  endif
     GC_PUSH_ALL_SYM(first_thread.crtn);
     GC_PUSH_ALL_SYM(saved_crtn);
+#  ifdef THREAD_LOCAL_ALLOC
+    GC_PUSH_ALL_SYM(saved_tlfs);
+#  endif
   }
 #  if defined(THREAD_LOCAL_ALLOC) && defined(USE_CUSTOM_SPECIFIC)
   GC_PUSH_ALL_SYM(GC_thread_key);
@@ -913,11 +934,12 @@ GC_push_thread_structures(void)
  * Remove the write protection from the heap blocks of the object
  * pointed to by `p`: the block holding a small object, or all the blocks
  * spanned by a large one, which starts at a block boundary.
+ * `is_ptrfree` tells whether the object is of a pointer-free kind.
  */
 static void
-unprotect_object_blocks(const void *p)
+unprotect_object_blocks(const void *p, GC_bool is_ptrfree)
 {
-  GC_remove_protection(HBLKPTR(p), OBJ_SZ_TO_BLOCKS(GC_size(p)), FALSE);
+  GC_remove_protection(HBLKPTR(p), OBJ_SZ_TO_BLOCKS(GC_size(p)), is_ptrfree);
 }
 
 GC_INNER void
@@ -932,9 +954,17 @@ GC_win32_unprotect_thread(GC_thread t)
     GC_stack_context_t crtn = t->crtn;
 
     if (crtn != &first_crtn)
-      unprotect_object_blocks(crtn);
+      unprotect_object_blocks(crtn, FALSE);
+#    ifdef THREAD_LOCAL_ALLOC
+    /*
+     * `GC_delete_thread()` frees the free lists, whose pointer-free block
+     * is protected if the page is bigger than the heap block.
+     */
+    if (t->tlfs != &first_tlfs)
+      unprotect_object_blocks(t->tlfs, TRUE);
+#    endif
     if (t != &first_thread)
-      unprotect_object_blocks(t);
+      unprotect_object_blocks(t, FALSE);
   }
 }
 #  endif /* MPROTECT_VDB && GC_WIN32_THREADS */
@@ -981,6 +1011,15 @@ GC_new_thread(thread_id_t self_id)
   if (UNLIKELY(NULL == first_thread.crtn)) {
     result = &first_thread;
     first_thread.crtn = &first_crtn;
+#  ifdef THREAD_LOCAL_ALLOC
+    first_thread.tlfs = &first_tlfs;
+    /*
+     * This runs once per initialization of the collector, as
+     * `GC_deinit()` clears both the exclusion table and `first_thread`.
+     */
+    GC_exclude_static_roots_inner((ptr_t)&first_tlfs,
+                                  (ptr_t)&first_tlfs + sizeof(first_tlfs));
+#  endif
     GC_ASSERT(NULL == GC_threads[hv]);
 #  if defined(CPPCHECK) && defined(THREAD_SANITIZER) \
       && defined(SIGNAL_BASED_STOP_WORLD)
@@ -988,6 +1027,9 @@ GC_new_thread(thread_id_t self_id)
 #  endif
   } else {
     GC_stack_context_t crtn;
+#  ifdef THREAD_LOCAL_ALLOC
+    GC_tlfs tlfs;
+#  endif
 
     GC_ASSERT(!GC_win32_dll_threads);
     GC_ASSERT(!GC_in_thread_creation);
@@ -1002,14 +1044,36 @@ GC_new_thread(thread_id_t self_id)
      */
     GC_ASSERT(NULL == saved_crtn);
     saved_crtn = crtn;
+#  ifdef THREAD_LOCAL_ALLOC
+    /* The free lists need no scan (see the `tlfs` field). */
+    tlfs = (GC_tlfs)GC_INTERNAL_MALLOC(sizeof(struct thread_local_freelists),
+                                       PTRFREE);
+    GC_ASSERT(NULL == saved_tlfs);
+    saved_tlfs = tlfs;
+#  endif
     result
         = (GC_thread)GC_INTERNAL_MALLOC(sizeof(struct GC_Thread_Rep), NORMAL);
     /* No more collections till thread is registered. */
     saved_crtn = NULL;
+#  ifdef THREAD_LOCAL_ALLOC
+    saved_tlfs = NULL;
+#  endif
     GC_in_thread_creation = FALSE;
-    if (NULL == crtn || NULL == result)
+    if (NULL == crtn || NULL == result
+#  ifdef THREAD_LOCAL_ALLOC
+        || NULL == tlfs
+#  endif
+    )
       ABORT("Failed to allocate memory for thread registering");
     result->crtn = crtn;
+#  ifdef THREAD_LOCAL_ALLOC
+    /*
+     * A pointer-free object is not cleared, and a collection may mark the
+     * free lists before `GC_init_thread_local()` initializes them.
+     */
+    BZERO(tlfs, sizeof(struct thread_local_freelists));
+    result->tlfs = tlfs;
+#  endif
   }
   /* The `id` field is not set here. */
 #  ifdef USE_TKILL_ON_ANDROID
@@ -1078,6 +1142,10 @@ GC_delete_thread(GC_thread t)
 #  endif
       GC_ASSERT(p->crtn != &first_crtn);
       GC_INTERNAL_FREE(p->crtn);
+#  ifdef THREAD_LOCAL_ALLOC
+      GC_ASSERT(p->tlfs != &first_tlfs);
+      GC_INTERNAL_FREE(p->tlfs);
+#  endif
       GC_INTERNAL_FREE(p);
     }
   }
@@ -1157,9 +1225,6 @@ GC_check_finalizer_nested(void)
 }
 #  endif /* !GC_NO_FINALIZATION */
 
-#  define ADDR_INSIDE_OBJ(p, obj) \
-    ADDR_INSIDE(p, (ptr_t)(&(obj)), (ptr_t)(&(obj)) + sizeof(obj))
-
 #  if defined(GC_ASSERTIONS) && defined(THREAD_LOCAL_ALLOC)
 /* This is called from thread-local `GC_malloc()`. */
 GC_bool
@@ -1167,7 +1232,7 @@ GC_is_thread_tsd_valid(void *tsd)
 {
   GC_thread me = GC_self_thread();
 
-  return ADDR_INSIDE_OBJ((ptr_t)tsd, me->tlfs);
+  return me != NULL && (GC_tlfs)tsd == me->tlfs;
 }
 #  endif /* GC_ASSERTIONS && THREAD_LOCAL_ALLOC */
 
@@ -1835,6 +1900,10 @@ GC_remove_all_threads_but_me(void)
           /* TODO: Should call `mach_port_deallocate`? */
           GC_ASSERT(p->crtn != &first_crtn);
           GC_INTERNAL_FREE(p->crtn);
+#      ifdef THREAD_LOCAL_ALLOC
+          GC_ASSERT(p->tlfs != &first_tlfs);
+          GC_INTERNAL_FREE(p->tlfs);
+#      endif
           GC_INTERNAL_FREE(p);
         }
 #    endif
@@ -1892,7 +1961,7 @@ GC_remove_all_threads_but_me(void)
   store_to_threads_table(THREAD_TABLE_INDEX(me->id), me);
 
 #    ifdef THREAD_LOCAL_ALLOC
-  GC_update_specific_after_fork(GC_thread_key, &me->tlfs);
+  GC_update_specific_after_fork(GC_thread_key, me->tlfs);
 #    endif
 #    undef pthread_id
 }
@@ -2465,7 +2534,7 @@ GC_register_my_detached_thread(void)
   me->flags |= DETACHED;
 #    endif
 #    ifdef THREAD_LOCAL_ALLOC
-  GC_init_thread_local(&me->tlfs); /*< lock-free */
+  GC_init_thread_local(me->tlfs); /*< lock-free */
 #    else
   (void)me;
 #    endif
@@ -2481,7 +2550,7 @@ GC_init_parallel(void)
   GC_ASSERT(GC_is_initialized);
   LOCK(); /*< redundant in case of `DllMain`-based thread registration */
   me = GC_self_thread_inner();
-  GC_init_thread_local(&me->tlfs);
+  GC_init_thread_local(me->tlfs);
   UNLOCK();
 #  endif
 #  ifdef HAS_WIN32_THREADS_DISCOVERY
@@ -2884,7 +2953,7 @@ GC_unregister_my_thread_inner(GC_thread me)
 #  endif
   GC_ASSERT(!KNOWN_FINISHED(me));
 #  ifdef THREAD_LOCAL_ALLOC
-  GC_destroy_thread_local(&me->tlfs);
+  GC_destroy_thread_local(me->tlfs);
 #  endif
 #  ifdef NACL
   GC_nacl_shutdown_gc_thread();
@@ -3138,7 +3207,7 @@ GC_register_my_thread(const struct GC_stack_base *sb)
   }
 
 #  ifdef THREAD_LOCAL_ALLOC
-  GC_init_thread_local(&me->tlfs);
+  GC_init_thread_local(me->tlfs);
 #  endif
 #  ifdef GC_EXPLICIT_SIGNALS_UNBLOCK
   /*
@@ -3323,7 +3392,7 @@ GC_start_rtn_prepare_thread(void *(**pstart)(void *), void **pstart_arg,
   GC_win32_cache_self_pthread(self_id);
 #    endif
 #    ifdef THREAD_LOCAL_ALLOC
-  GC_init_thread_local(&me->tlfs);
+  GC_init_thread_local(me->tlfs);
 #    endif
   UNLOCK();
 

@@ -53,8 +53,8 @@ EXTERN_C_BEGIN
  */
 
 /*
- * This should be used for the `tlfs` field in the structure pointed to
- * by a `GC_thread` entity.  Free lists contain either a pointer or
+ * The thread-local free lists of a thread, pointed to by the `tlfs` field
+ * of its `GC_thread` entity.  Free lists contain either a pointer or
  * a small count reflecting the number of granules allocated at that size:
  *   - zero means thread-local allocation in use, free list is empty;
  *   - greater than zero but not greater than `DIRECT_GRANULES` means
@@ -188,9 +188,10 @@ GC_INNER void GC_destroy_thread_local(GC_tlfs p);
 
 /*
  * The multi-threading support layer must arrange to mark thread-local free
- * lists explicitly, since the link field is often invisible to the marker.
- * It knows how to find all threads; we take care of an individual thread
- * free-list structure.
+ * lists explicitly, since the link field is often invisible to the marker,
+ * and the marker does not scan the free-list structures.  It knows how to
+ * find all threads; we take care of an individual thread free-list
+ * structure.
  */
 GC_INNER void GC_mark_thread_local_fls_for(GC_tlfs p);
 
