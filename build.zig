@@ -103,7 +103,7 @@ pub fn build(b: *std.Build) void {
     const heap_ceiling_percent = b.option(u32, "heap_ceiling_percent", "Heap ceiling as a percentage of the memory limit, used with the allocation budget (0 turns the heap sizing by the memory limit off, unset keeps the default of 75)");
     const enable_mark_range_stealing = b.option(bool, "enable_mark_range_stealing", "Let parallel markers claim ranges of the global mark stack by CAS") orelse false;
     const enable_end_padding = b.option(bool, "enable_end_padding", "Pad objects so that a pointer just past the end of an object keeps it alive") orelse true;
-    const bytes_per_marker = b.option(u64, "bytes_per_marker", "Mark a mark phase by one marker per this many bytes it is estimated to scan (0 lets every parallel mark phase use all the markers)") orelse 0;
+    const bytes_per_marker = b.option(u64, "bytes_per_marker", "Mark a mark phase by one marker per this many bytes it is estimated to scan, and walk the thread-local free lists by one thread per this many bytes of their estimated size (0 lets every parallel mark phase and every walk use all the markers)") orelse 0;
     const initial_mark_stack_size = b.option(u32, "initial_mark_stack_size", "Initial number of entries in the global mark stack, a power of two, 4096 at least (0 keeps the default of HBLKSIZE entries)") orelse 0;
     const tl_refill_max = b.option(u32, "tl_refill_max", "Maximum number of heap blocks taken by a single refill of a thread-local free list, in range 1..32 (unset keeps the default of 1)");
     const tiny_freelists = b.option(u32, "tiny_freelists", "Number of tiny (thread-local) free lists per kind, i.e. objects of up to this number minus one granules use them (0 keeps the default)") orelse 0;
@@ -1003,6 +1003,12 @@ pub fn build(b: *std.Build) void {
         addTest(b, gc, test_step, flags, "pacingtest", "tests/pacing.c");
         // Likewise, `idleratetest` includes the collector source.
         addTestExt(b, gc, test_step, flags, "idleratetest", "tests/idlerate.c", .{
+            .link_gc = false,
+            .filename2 = if (t.abi == .msvc) "extra/msvc_dbg.c" else null,
+            .sysLibName = if (linkage == .dynamic and t.abi == .msvc) "user32" else null,
+        });
+        // Likewise, `flwalkpartest` includes the collector source.
+        addTestExt(b, gc, test_step, flags, "flwalkpartest", "tests/flwalkpar.c", .{
             .link_gc = false,
             .filename2 = if (t.abi == .msvc) "extra/msvc_dbg.c" else null,
             .sysLibName = if (linkage == .dynamic and t.abi == .msvc) "user32" else null,

@@ -1577,6 +1577,20 @@ if(BUILD_TESTING)
         )
         add_test(NAME idleratetest COMMAND idleratetest)
 
+        # Likewise, the test includes the collector source.
+        add_executable(flwalkpartest tests/flwalkpar.c ${NODIST_SRC})
+        if(MSVC)
+            target_sources(flwalkpartest PRIVATE extra/msvc_dbg.c)
+        endif()
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(sparc.*|SPARC.*)")
+            target_sources(flwalkpartest PRIVATE sparc_mach_dep.S)
+        endif()
+        target_link_libraries(
+            flwalkpartest
+            PRIVATE gc_build_flags ${ATOMIC_OPS_LIBS_CMAKE} ${THREADDLLIBS_LIST}
+        )
+        add_test(NAME flwalkpartest COMMAND flwalkpartest)
+
         add_executable(unmapchunkstest tests/unmapchunks.c ${NODIST_SRC})
         target_link_libraries(
             unmapchunkstest

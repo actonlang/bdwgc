@@ -2758,7 +2758,8 @@ struct _GC_arrays {
    * the first group by the markers, the second one by the threads that
    * build free lists without the allocator lock.  Each group starts
    * a cache line, and the size of the structure is a multiple of the line
-   * size, thus no other field shares the lines of these groups.
+   * size, thus no other field shares the lines of these groups, except
+   * `_fl_walk_heads` at the end (see below).
    */
 
 #  ifdef STEAL_MARK_STACK_RANGES
@@ -2848,6 +2849,20 @@ struct _GC_arrays {
 #  endif
 
   GC_signed_word _bytes_found; /*< see `GC_bytes_found` above */
+
+#  ifdef THREAD_LOCAL_ALLOC
+  /*
+   * The heads of the thread-local free lists collected for a walk by
+   * several threads (see `GC_add_thread_local_fls_for()`), at most
+   * `FL_WALK_HEADS_SZ` of them.  Allocated with the local mark stack of
+   * the collecting thread.  This pointer shares the line of the group
+   * above: it is written once, before the markers start, and read only
+   * with the world stopped, when no thread builds free lists.
+   */
+#    define FL_WALK_HEADS_SZ 65536
+#    define GC_fl_walk_heads GC_arrays._fl_walk_heads
+  ptr_t *_fl_walk_heads;
+#  endif
 #endif
 };
 
@@ -3581,7 +3596,11 @@ GC_INNER void GC_clear_hdr_marks(hdr *hhdr);
 GC_INNER void GC_set_hdr_marks(hdr *hhdr);
 
 #if !defined(NO_FIND_LEAK) || defined(THREAD_LOCAL_ALLOC)
-/* Set all mark bits associated with a free list. */
+/*
+ * Set all mark bits associated with a free list.  Takes no lock: several
+ * threads walk the collected thread-local free lists at once (see
+ * `GC_walk_claimed_fls()`).
+ */
 GC_INNER void GC_set_fl_marks(ptr_t);
 #endif
 
@@ -4821,8 +4840,10 @@ GC_EXTERN GC_bool GC_world_stopped; /*< defined in `alloc.c` file */
 
 /*
  * The state of the adaptive refilling of a thread-local free list by
- * `GC_generic_malloc_many()`.  Accessed only by the owner thread holding
- * the allocator lock.
+ * `GC_generic_malloc_many()`.  Accessed by the owner thread holding the
+ * allocator lock.  The collector also reads `n_blocks`, holding the
+ * allocator lock with the world stopped, to estimate the size of the free
+ * list (see `GC_add_thread_local_fls_for()`).
  */
 struct GC_tl_refill_s {
   /* The number of heap blocks taken by the latest refill. */
@@ -4854,9 +4875,45 @@ GC_INNER void GC_drop_stale_tl_free_lists(void);
  * We must explicitly mark `ptrfree` and `gcj` free lists, since the
  * free list links would not otherwise be found.  We also set them in
  * the normal free lists, since that involves touching less memory than
- * if we scanned them normally.
+ * if we scanned them normally.  The free lists of all the threads are
+ * collected first, then walked (see `GC_walk_collected_fls()`).  Called
+ * holding the allocator lock with the world stopped.
  */
 GC_INNER void GC_mark_thread_local_free_lists(void);
+
+#  ifdef PARALLEL_MARK
+/*
+ * Return whether any free list collected by `GC_add_thread_local_fls_for()`
+ * is not claimed by a walker yet.  Called by a marker thread holding the
+ * mark lock while a walk of the collected free lists wants helpers.
+ */
+GC_INNER GC_bool GC_fls_left_to_claim(void);
+
+/*
+ * Claim the collected free lists one at a time, and mark the objects of
+ * each claimed one, until no free list is left.  Called by the collecting
+ * thread, and by the marker threads which help it, without the mark lock.
+ */
+GC_INNER void GC_walk_claimed_fls(void);
+
+/*
+ * Walk the collected free lists by the collecting thread together with
+ * up to `n_helpers` idle marker threads, and return the number of the
+ * marker threads which joined the walk.  A marker thread joins only while
+ * some free list is not claimed yet, thus fewer join if the walk is done
+ * before they wake up.  Returns once the objects of every collected free
+ * list are marked.  Called holding the allocator lock with the world
+ * stopped, but not the mark lock.
+ */
+GC_INNER unsigned GC_walk_fls_with_markers(unsigned n_helpers);
+
+/*
+ * Log the walks of the collected free lists made since the previous call
+ * (if `GC_print_stats` is set), and forget them.  Called by
+ * `GC_after_marking()`.
+ */
+GC_INNER void GC_log_fl_walks(void);
+#  endif
 #endif
 
 #if ((defined(SOFT_VDB) || defined(UFFDWP_VDB)) \
@@ -5288,9 +5345,10 @@ GC_EXTERN GC_bool GC_forked_with_markers;
 #  define GC_APPROX_MARK_COUNTS() (GC_parallel || GC_forked_with_markers)
 
 /*
- * The estimated bytes to scan per marker of a mark phase (see
- * `GC_set_bytes_per_marker()`).  Zero lets every parallel mark phase use
- * all the markers.  Protected by the allocator lock.
+ * The estimated bytes to scan per marker of a mark phase, and per walker
+ * of the thread-local free lists (see `GC_set_bytes_per_marker()`).
+ * Zero lets every parallel mark phase, and every walk of the free lists,
+ * use all the markers.  Protected by the allocator lock.
  */
 GC_EXTERN size_t GC_bytes_per_marker;
 
@@ -5424,12 +5482,13 @@ GC_INNER void GC_notify_all_marker(void);
 GC_INNER void GC_wait_marker(void);
 
 /*
- * The routines to wait for the start of a mark phase, and to notify
- * `n` of the marker threads waiting for it (all of them if `n` is not
- * less than `GC_markers_m1`).  The caller holds the mark lock.  If the
- * marker threads do not wait on a condition variable of their own,
- * then the notification wakes up every marker thread, and those which
- * find the phase has all its markers already wait again.
+ * The routines to wait for the start of a mark phase (or of a walk of the
+ * thread-local free lists which wants helpers), and to notify `n` of the
+ * marker threads waiting for it (all of them if `n` is not less than
+ * `GC_markers_m1`).  The caller holds the mark lock.  If the marker
+ * threads do not wait on a condition variable of their own, then the
+ * notification wakes up every marker thread, and those which find the
+ * phase (or the walk) has all its helpers already wait again.
  */
 #  if defined(GC_PTHREADS_PARAMARK) && !defined(GC_NO_IDLE_MARKER_CV)
 GC_INNER void GC_wait_idle_marker(void);
@@ -5444,8 +5503,10 @@ GC_INNER void GC_notify_idle_markers(unsigned n);
  * `my_mark_no`.  Returns after helping in the mark cycle, if the mark
  * cycle is found done, or if there was nothing to do for some other
  * reason.  A thread waiting for the mark cycle is woken up only at the
- * start of a parallel mark phase (unless `GC_NO_IDLE_MARKER_CV` macro is
- * defined), so it may find the mark cycle done only then.  We hold the
+ * start of a parallel mark phase, or of a walk of the thread-local free
+ * lists which wants helpers (unless `GC_NO_IDLE_MARKER_CV` macro is
+ * defined), so it may find the mark cycle done only then.  While it waits,
+ * it helps such a walk (see `GC_walk_fls_with_markers()`).  We hold the
  * mark lock only, the initiating thread holds the allocator lock.
  */
 GC_INNER void GC_help_marker(word my_mark_no);

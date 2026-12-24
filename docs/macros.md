@@ -697,8 +697,10 @@ percentage of the memory limit (see `GC_set_heap_ceiling_percent()`); zero
 turns off the heap sizing by the memory limit.  The default is 75.
 
 `GC_BYTES_PER_MARKER=<value>` - Sets the default value of the bytes to scan
-per marker of a mark phase (see `GC_set_bytes_per_marker()`); zero (the
-default) lets every parallel mark phase use all the marker threads.
+per marker of a mark phase, and per walker of the thread-local free lists (see
+`GC_set_bytes_per_marker()`); zero (the default) lets every parallel mark
+phase, and every walk of the thread-local free lists, use all the marker
+threads.
 
 `GC_REALLOC_NO_FREE` - Sets "no free on realloc" mode on by default, i.e.
 `GC_realloc` leaves a small collectable object to the collector instead of

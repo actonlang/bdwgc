@@ -1928,6 +1928,17 @@ GC_wait_for_markers_init(void)
     GC_main_local_mark_stack = (mse *)GC_os_get_mem(bytes_to_get);
     if (NULL == GC_main_local_mark_stack)
       ABORT("Insufficient memory for main local_mark_stack");
+#  ifdef THREAD_LOCAL_ALLOC
+    /*
+     * Allocate the heads of the thread-local free lists collected for
+     * a walk by several threads.
+     */
+    GC_ASSERT(NULL == GC_fl_walk_heads);
+    GC_fl_walk_heads = (ptr_t *)GC_os_get_mem(
+        ROUNDUP_PAGESIZE_IF_MMAP(FL_WALK_HEADS_SZ * sizeof(ptr_t)));
+    if (NULL == GC_fl_walk_heads)
+      ABORT("Insufficient memory for free-list walk heads");
+#  endif
   }
 
   /*
@@ -3101,13 +3112,68 @@ GC_do_parallel_mark(void)
    * The marker threads waiting for a mark phase are not woken up here.
    * Such a thread joins a phase only if `GC_help_wanted` is set, which is
    * not the case now.  A thread which sleeps through the increment of
-   * `GC_mark_no` is woken up at the start of the next phase, returns from
+   * `GC_mark_no` is woken up at the start of the next phase (or of a walk
+   * of the thread-local free lists which wants helpers), returns from
    * `GC_help_marker()` (as its mark number is behind), and resynchronizes
    * with `GC_mark_no` in `GC_mark_thread()`, the only caller of
    * `GC_help_marker()`.
    */
 #  endif
 }
+
+#  ifdef THREAD_LOCAL_ALLOC
+/*
+ * The number of the marker threads still wanted by the walk of the
+ * collected thread-local free lists (zero if no walk wants helpers), and
+ * the number of the marker threads which joined the walk and have not
+ * finished yet.  Protected by the mark lock.
+ */
+static unsigned fl_walk_helpers;
+static unsigned fl_walk_active;
+
+GC_INNER unsigned
+GC_walk_fls_with_markers(unsigned n_helpers)
+{
+  unsigned joined;
+
+  GC_ASSERT(I_HOLD_LOCK());
+  GC_ASSERT(n_helpers > 0 && n_helpers <= (unsigned)GC_markers_m1);
+  GC_acquire_mark_lock();
+  GC_ASSERT(!GC_help_wanted);
+  GC_ASSERT(0 == fl_walk_helpers && 0 == fl_walk_active);
+  fl_walk_helpers = n_helpers;
+  GC_notify_idle_markers(n_helpers);
+  GC_release_mark_lock();
+  GC_walk_claimed_fls();
+  GC_acquire_mark_lock();
+  /* Every free list is claimed; no marker thread joins after this. */
+  joined = n_helpers - fl_walk_helpers;
+  fl_walk_helpers = 0;
+  while (fl_walk_active > 0)
+    GC_wait_marker();
+  GC_release_mark_lock();
+  return joined;
+}
+
+/*
+ * Help the walk of the collected thread-local free lists.  Called by
+ * a marker thread holding the mark lock, while the walk wants helpers.
+ * The last helper to finish notifies the collecting thread, which waits
+ * for that holding the allocator lock.
+ */
+static void
+help_fl_walk(void)
+{
+  GC_ASSERT(fl_walk_helpers > 0);
+  fl_walk_helpers--;
+  fl_walk_active++;
+  GC_release_mark_lock();
+  GC_walk_claimed_fls();
+  GC_acquire_mark_lock();
+  if (0 == --fl_walk_active)
+    GC_notify_all_marker();
+}
+#  endif
 
 GC_INNER void
 GC_help_marker(word my_mark_no)
@@ -3128,6 +3194,12 @@ GC_help_marker(word my_mark_no)
   GC_ASSERT(GC_parallel);
   while (GC_mark_no < my_mark_no
          || (!GC_help_wanted && GC_mark_no == my_mark_no)) {
+#  ifdef THREAD_LOCAL_ALLOC
+    if (fl_walk_helpers > 0 && GC_fls_left_to_claim()) {
+      help_fl_walk();
+      continue;
+    }
+#  endif
     GC_wait_idle_marker();
   }
   my_id = GC_helper_count;
@@ -3380,6 +3452,9 @@ GC_after_marking(void)
 #endif
 #ifdef PARALLEL_MARK
   log_marker_decisions();
+#  ifdef THREAD_LOCAL_ALLOC
+  GC_log_fl_walks();
+#  endif
 #endif
   log_mark_stack_events();
   while (GC_outgrown_mark_stacks != NULL) {

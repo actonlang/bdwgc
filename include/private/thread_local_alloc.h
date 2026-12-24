@@ -208,9 +208,30 @@ GC_INNER void GC_destroy_thread_local(GC_tlfs p);
  * and the marker does not scan the free-list structures.  It knows how to
  * find all threads; we take care of an individual thread free-list
  * structure.  Only the free lists of the bits set in `used_kinds` are
- * visited.
+ * visited.  With parallel markers, the head of each nonempty free list is
+ * collected, while `GC_fl_walk_heads` has room, and the objects of the
+ * collected free lists are marked by `GC_walk_collected_fls()`; the
+ * objects of the other free lists are marked at once.  Called holding
+ * the allocator lock with the world stopped.
  */
-GC_INNER void GC_mark_thread_local_fls_for(GC_tlfs p);
+GC_INNER void GC_add_thread_local_fls_for(GC_tlfs p);
+
+#  ifdef PARALLEL_MARK
+/*
+ * Mark the objects of the free lists collected by
+ * `GC_add_thread_local_fls_for()`, and forget the free lists.  The walk is
+ * done by one thread per `GC_bytes_per_marker` bytes of the estimated size
+ * of the free lists (rounded down), but by one thread at least, by the
+ * collecting thread and all the marker threads at most, and by one thread
+ * per free list at most; by all the threads (up to one per free list) if
+ * `GC_bytes_per_marker` is zero.  The size of each free list is estimated
+ * by the heap blocks taken by its latest refill, one block at least.
+ * Called holding the allocator lock with the world stopped.
+ */
+GC_INNER void GC_walk_collected_fls(void);
+#  else
+#    define GC_walk_collected_fls() (void)0
+#  endif
 
 #  ifdef GC_ASSERTIONS
 GC_bool GC_is_thread_tsd_valid(void *tsd);

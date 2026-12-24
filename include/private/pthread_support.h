@@ -320,7 +320,10 @@ struct GC_Thread_Rep {
    * The thread-local free lists of the thread.  Every collection marks
    * the objects of the lists explicitly, following their links, with the
    * world stopped, before its marking completes (see
-   * `GC_mark_thread_local_free_lists()`).  A free object holds no other
+   * `GC_mark_thread_local_free_lists()`): the collecting thread collects
+   * the free lists of all the threads, then walks them, together with
+   * idle marker threads if the free lists are estimated to be large
+   * enough (see `GC_walk_collected_fls()`).  A free object holds no other
    * pointer to keep, thus the lists need no scan by the marker, and they
    * are in memory which the marker does not scan: a pointer-free object,
    * which this pointer keeps alive, or (for the first thread and the
@@ -521,10 +524,11 @@ GC_INNER GC_thread GC_win32_dll_lookup_thread(thread_id_t id);
 
 #      ifdef THREAD_LOCAL_ALLOC
 /*
- * Invoked from `GC_mark_thread_local_free_lists()` to explicitly mark the
- * thread-local free lists of the threads of `dll_thread_table[]`.
+ * Invoked from `GC_mark_thread_local_free_lists()` to collect the
+ * thread-local free lists of the threads of `dll_thread_table[]` (see
+ * `GC_add_thread_local_fls_for()`).
  */
-GC_INNER void GC_mark_dll_thread_tlfs(void);
+GC_INNER void GC_add_dll_thread_tlfs(void);
 #      endif
 #    endif
 

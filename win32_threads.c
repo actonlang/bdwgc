@@ -374,7 +374,7 @@ GC_win32_dll_lookup_thread(thread_id_t id)
 
 #    ifdef THREAD_LOCAL_ALLOC
 GC_INNER void
-GC_mark_dll_thread_tlfs(void)
+GC_add_dll_thread_tlfs(void)
 {
   int i, my_max = GC_get_max_thread_index();
 
@@ -384,7 +384,7 @@ GC_mark_dll_thread_tlfs(void)
      * which is being registered may have set `in_use` but not `tlfs` yet.
      */
     if (AO_load_acquire(&dll_thread_table[i].tm.in_use))
-      GC_mark_thread_local_fls_for(&dll_tlfs_table[i]);
+      GC_add_thread_local_fls_for(&dll_tlfs_table[i]);
   }
 }
 #    endif

@@ -80,9 +80,14 @@ estimated to scan (rounded up), at least by the collecting thread and at most
 by all the marker threads.  The estimate is the size of the pointer-containing
 objects found live by the previous collection plus the bytes allocated since
 then plus the size of the static data roots and the thread stacks (see
-`GC_set_bytes_per_marker()`).  Optionally, may be specified with a multiplier
-suffix.  The special value "0" lets every parallel mark phase use all the
-marker threads.  Malformed values (including negative ones) are ignored (with
+`GC_set_bytes_per_marker()`).  The value also sets the number of the threads
+which walk the thread-local free lists of a collection: one per that many bytes
+of the estimated size of the free lists (rounded down), at least the
+collecting thread, at most all the marker threads, and at most one per free
+list.  Optionally, may be specified with a multiplier suffix.  The special
+value "0" lets every parallel mark phase use all the marker threads, and every
+walk of the thread-local free lists use all of them up to one per free list.
+Malformed values (including negative ones) are ignored (with
 a warning).  Has no effect unless the collector is built with parallel marking
 support.
 

@@ -666,13 +666,88 @@ GC_gcj_malloc(size_t lb, const void *vtable_ptr)
 }
 #  endif
 
+#  ifdef PARALLEL_MARK
+/*
+ * The number of the free-list heads collected in `GC_fl_walk_heads`, and
+ * the estimated size of their free lists in bytes.  Written by the
+ * collecting thread holding the allocator lock with the world stopped,
+ * and read by the marker threads which help the walk of the free lists
+ * (these are notified of the walk holding the mark lock).
+ */
+static size_t fl_walk_n;
+static size_t fl_walk_bytes;
+
+/* The index of the next collected free-list head to claim. */
+static volatile AO_t fl_walk_next;
+
+#    ifdef GC_ASSERTIONS
+/* The number of the collected free lists walked. */
+static volatile AO_t fl_walk_done;
+#    endif
+
+#    define MAX_LOGGED_FL_WALKS 8
+
+/*
+ * The walks of the collected free lists made since the previous call of
+ * `GC_log_fl_walks()`, to be logged by it (only the first
+ * `MAX_LOGGED_FL_WALKS` of them are kept): the number of the threads
+ * decided to walk the free lists (including the collecting thread), and
+ * the most there could be, the number of the marker threads which joined
+ * the walk, the number of the free lists, and their estimated size in
+ * bytes.  Protected by the allocator lock.
+ */
+STATIC struct fl_walk_s {
+  unsigned walkers;
+  unsigned max_walkers;
+  unsigned joined;
+  size_t lists;
+  size_t bytes;
+} GC_fl_walks[MAX_LOGGED_FL_WALKS];
+
+/*
+ * The number of the walks of the collected free lists made since the
+ * previous call of `GC_log_fl_walks()`, including those not kept.
+ */
+STATIC unsigned GC_n_fl_walks = 0;
+#  endif
+
+/*
+ * Collect the head `q` of a nonempty free list, whose refill state is
+ * `refill`, for `GC_walk_collected_fls()`, or mark the objects of the free
+ * list at once.
+ */
+static void
+add_fl(ptr_t q, const struct GC_tl_refill_s *refill)
+{
+#  ifdef PARALLEL_MARK
+  if (GC_parallel && fl_walk_n < FL_WALK_HEADS_SZ) {
+    /*
+     * A free list holds at most the objects of its latest refill: those
+     * of up to `n_blocks` heap blocks, of a part of one block, or a single
+     * object.  The value is zero if every refill takes a single block.
+     */
+    size_t n_blocks = refill->n_blocks > 0 ? refill->n_blocks : 1;
+
+    /* Allocated before the markers are started. */
+    GC_ASSERT(GC_fl_walk_heads != NULL);
+    GC_fl_walk_heads[fl_walk_n++] = q;
+    fl_walk_bytes = SIZET_SAT_ADD(fl_walk_bytes, n_blocks * HBLKSIZE);
+    return;
+  }
+#  else
+  UNUSED_ARG(refill);
+#  endif
+  GC_set_fl_marks(q);
+}
+
 GC_INNER void
-GC_mark_thread_local_fls_for(GC_tlfs p)
+GC_add_thread_local_fls_for(GC_tlfs p)
 {
   /* Load the mask atomically, as the free-list heads below. */
   AO_t used_kinds = AO_load(&p->used_kinds);
   int kind, j;
 
+  GC_ASSERT(I_HOLD_LOCK());
   for (kind = 0; kind < THREAD_FREELISTS_KINDS; ++kind) {
     if (((used_kinds >> kind) & 1) == 0)
       continue;
@@ -684,7 +759,7 @@ GC_mark_thread_local_fls_for(GC_tlfs p)
       ptr_t q = GC_cptr_load((volatile ptr_t *)&p->_freelists[kind][j]);
 
       if (ADDR(q) > HBLKSIZE)
-        GC_set_fl_marks(q);
+        add_fl(q, &p->refill[kind][j]);
     }
   }
 #  ifdef THREAD_GCJ_FREELISTS
@@ -694,17 +769,124 @@ GC_mark_thread_local_fls_for(GC_tlfs p)
       ptr_t q = GC_cptr_load((volatile ptr_t *)&p->gcj_freelists[j]);
 
       if (ADDR(q) > HBLKSIZE)
-        GC_set_fl_marks(q);
+        add_fl(q, &p->gcj_refill[j]);
     }
   }
 #  endif
 }
 
+#  ifdef PARALLEL_MARK
+GC_INNER GC_bool
+GC_fls_left_to_claim(void)
+{
+  return AO_load(&fl_walk_next) < (AO_t)fl_walk_n;
+}
+
+GC_INNER void
+GC_walk_claimed_fls(void)
+{
+  for (;;) {
+    AO_t i = AO_fetch_and_add1(&fl_walk_next);
+
+    if (i >= (AO_t)fl_walk_n)
+      break;
+    GC_set_fl_marks(GC_fl_walk_heads[i]);
+#    ifdef GC_ASSERTIONS
+    (void)AO_fetch_and_add1(&fl_walk_done);
+#    endif
+  }
+}
+
+/*
+ * The number of the threads to walk `n_lists` collected free lists whose
+ * size is estimated to be `bytes` (see `GC_walk_collected_fls()`).
+ */
+static unsigned
+fl_walkers(size_t n_lists, size_t bytes)
+{
+  size_t per_marker = GC_bytes_per_marker;
+  size_t walkers = (size_t)GC_markers_m1 + 1;
+
+  if (per_marker != 0 && bytes / per_marker < walkers)
+    walkers = bytes / per_marker;
+  if (walkers > n_lists)
+    walkers = n_lists;
+  return walkers > 1 ? (unsigned)walkers : 1;
+}
+
+GC_INNER void
+GC_walk_collected_fls(void)
+{
+  size_t n_lists = fl_walk_n;
+  unsigned walkers;
+  unsigned joined = 0;
+
+  GC_ASSERT(I_HOLD_LOCK());
+  if (0 == n_lists)
+    return;
+  GC_ASSERT(GC_parallel);
+  walkers = fl_walkers(n_lists, fl_walk_bytes);
+  if (walkers > 1) {
+    joined = GC_walk_fls_with_markers(walkers - 1);
+  } else {
+    GC_walk_claimed_fls();
+  }
+  GC_ASSERT(!GC_fls_left_to_claim());
+#    ifdef GC_ASSERTIONS
+  /* Every collected free list is walked, and only once. */
+  if (AO_load(&fl_walk_done) != (AO_t)n_lists)
+    ABORT("Wrong number of walked free lists");
+#    endif
+  if (GC_n_fl_walks < MAX_LOGGED_FL_WALKS) {
+    struct fl_walk_s *w = &GC_fl_walks[GC_n_fl_walks];
+
+    w->walkers = walkers;
+    w->max_walkers = (unsigned)GC_markers_m1 + 1;
+    w->joined = joined;
+    w->lists = n_lists;
+    w->bytes = fl_walk_bytes;
+  }
+  GC_n_fl_walks++;
+  fl_walk_n = 0;
+  fl_walk_bytes = 0;
+  AO_store(&fl_walk_next, 0);
+#    ifdef GC_ASSERTIONS
+  AO_store(&fl_walk_done, 0);
+#    endif
+}
+
+GC_INNER void
+GC_log_fl_walks(void)
+{
+  unsigned i;
+  unsigned n = GC_n_fl_walks;
+
+  GC_ASSERT(I_HOLD_LOCK());
+  if (LIKELY(0 == n))
+    return;
+  GC_n_fl_walks = 0;
+  if (LIKELY(!GC_print_stats))
+    return;
+  for (i = 0; i < n && i < MAX_LOGGED_FL_WALKS; i++) {
+    const struct fl_walk_s *w = &GC_fl_walks[i];
+
+    GC_log_printf("Walked %lu free lists with %u of %u walkers"
+                  " (%u markers joined): about %lu KiB\n",
+                  (unsigned long)w->lists, w->walkers, w->max_walkers,
+                  w->joined, TO_KiB_UL(w->bytes));
+  }
+  if (n > MAX_LOGGED_FL_WALKS) {
+    GC_log_printf("%u more walks of free lists not logged\n",
+                  n - MAX_LOGGED_FL_WALKS);
+  }
+}
+#  endif
+
 #  if defined(GC_ASSERTIONS)
 /*
  * Check that all thread-local free-lists in `p` are completely marked.
  * Every free list is checked, also those which
- * `GC_mark_thread_local_fls_for()` skips.
+ * `GC_add_thread_local_fls_for()` skips.
  */
 void
 GC_check_tls_for(GC_tlfs p)

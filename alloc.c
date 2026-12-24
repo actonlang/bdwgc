@@ -3137,8 +3137,12 @@ GC_parallel_mark_step(GC_bool unlimited)
  * In the manual VDB mode, also dirty the blocks of the objects: they stay
  * marked (only the global free lists are cleared), and one allocated from
  * the list is typically filled without a barrier, being new, so the next
- * minor collection must rescan it.
+ * minor collection must rescan it.  A thread sanitizer might report the
+ * plain reads here: of the links (see `GC_check_fl_marks()`), and of the
+ * words of the mark bits or of `GC_dirty_pages` in which walkers of other
+ * lists (see `GC_walk_claimed_fls()`) set bits (see `set_mark_bit_from_hdr`).
  */
+GC_ATTR_NO_SANITIZE_THREAD
 GC_INNER void
 GC_set_fl_marks(ptr_t q)
 {

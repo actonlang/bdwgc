@@ -301,21 +301,23 @@ GC_real_pthread_sigmask(int how, const sigset_t *set, sigset_t *old_set)
 GC_INNER void
 GC_mark_thread_local_free_lists(void)
 {
-  int i;
-  GC_thread p;
-
 #    ifdef HAS_WIN32_THREADS_DISCOVERY
   if (GC_win32_dll_threads) {
-    GC_mark_dll_thread_tlfs();
-    return;
-  }
+    GC_add_dll_thread_tlfs();
+  } else
 #    endif
-  for (i = 0; i < THREAD_TABLE_SZ; ++i) {
-    for (p = GC_threads[i]; p != NULL; p = p->tm.next) {
-      if (!KNOWN_FINISHED(p))
-        GC_mark_thread_local_fls_for(p->tlfs);
+  /* else */ {
+    int i;
+    GC_thread p;
+
+    for (i = 0; i < THREAD_TABLE_SZ; ++i) {
+      for (p = GC_threads[i]; p != NULL; p = p->tm.next) {
+        if (!KNOWN_FINISHED(p))
+          GC_add_thread_local_fls_for(p->tlfs);
+      }
     }
   }
+  GC_walk_collected_fls();
 }
 
 #    if defined(GC_ASSERTIONS)
@@ -633,12 +635,13 @@ GC_mark_thread(void *id)
    * `GC_mark_no` is passed only to allow `GC_help_marker` to return
    * once the mark cycle it is called for is done (a thread waiting for
    * that mark cycle notices this only when it is woken up, i.e. at the
-   * start of the next parallel mark phase, unless `GC_NO_IDLE_MARKER_CV`
-   * macro is defined).  This is important if it were called from the
-   * signal handler or from the allocator lock acquisition code.
-   * On Linux, it is not safe to call it from a signal handler, since
-   * it uses mutex and condition variables.  Since it is called only
-   * here, the argument is unnecessary.
+   * start of the next parallel mark phase, or of a walk of the
+   * thread-local free lists which wants helpers, unless
+   * `GC_NO_IDLE_MARKER_CV` macro is defined).  This is important if it
+   * were called from the signal handler or from the allocator lock
+   * acquisition code.  On Linux, it is not safe to call it from a signal
+   * handler, since it uses mutex and condition variables.  Since it is
+   * called only here, the argument is unnecessary.
    */
   for (;; ++my_mark_no) {
     if (my_mark_no - GC_mark_no > (word)2) {
@@ -3950,8 +3953,9 @@ GC_notify_idle_markers(unsigned n)
   /*
    * A signaled thread no longer waits on the condition variable, thus
    * each signal wakes up another waiting thread (if any is still waiting).
-   * A marker thread which is not waiting now tests `GC_help_wanted`
-   * before it waits, thus it cannot miss the phase.
+   * A marker thread which is not waiting now tests `GC_help_wanted` (and
+   * whether a walk of the free lists wants helpers) before it waits, thus
+   * it cannot miss the phase (or the walk).
    */
   for (; n > 0; n--) {
     if (pthread_cond_signal(&idle_marker_cv) != 0)

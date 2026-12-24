@@ -146,11 +146,18 @@ GC_API void GC_CALL GC_set_markers_count(unsigned);
  * marker threads; a phase with one marker is done by the collecting
  * thread only.  Zero (the default unless `GC_BYTES_PER_MARKER` macro is
  * defined to build the collector) lets every parallel mark phase use all
- * the marker threads.  The value is read when the roots of a mark phase
- * are pushed.  Has effect only if the collector is built with parallel
- * marking support (the getter returns zero otherwise).  Both the setter
- * and the getter acquire the allocator lock (in the reader mode in case
- * of the getter).
+ * the marker threads.  The value also sets the number of the threads
+ * which walk the thread-local free lists of a collection (with the world
+ * stopped, while the roots are pushed): one per that many bytes of the
+ * estimated size of the free lists (rounded down), at least the
+ * collecting thread, at most the collecting thread and all the marker
+ * threads, and at most one per free list; all of them (up to one per
+ * free list) if the value is zero.  The size of a free list is estimated
+ * by the heap blocks taken by its latest refill.  The value is read when
+ * the roots of a mark phase are pushed.  Has effect only if the collector
+ * is built with parallel marking support (the getter returns zero
+ * otherwise).  Both the setter and the getter acquire the allocator lock
+ * (in the reader mode in case of the getter).
  */
 GC_API void GC_CALL GC_set_bytes_per_marker(size_t);
 GC_API size_t GC_CALL GC_get_bytes_per_marker(void);

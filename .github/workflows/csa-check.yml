@@ -56,7 +56,8 @@ jobs:
           `find . \( -name '*.c' -o -name '*.cc' \)
           ! -path ./tests/chunkstart.c
           ! -path ./tests/cpucount.c ! -path ./tests/expandfail.c
-          ! -path ./tests/finalbound.c ! -path ./tests/fulllive.c
+          ! -path ./tests/finalbound.c ! -path ./tests/flwalkpar.c
+          ! -path ./tests/fulllive.c
           ! -path ./tests/idlerate.c ! -path ./tests/markdeadline.c
           ! -path ./tests/markstackgrowth.c ! -path ./tests/memlimit.c
           ! -path ./tests/overflowrescan.c

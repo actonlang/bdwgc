@@ -392,6 +392,13 @@ idleratetest_SOURCES = tests/idlerate.c
 idleratetest_LDADD = $(nodist_libgc_la_OBJECTS) $(EXTRA_TEST_LIBS) \
                      @addobjs@ $(THREADDLLIBS) $(UNWINDLIBS) $(ATOMIC_OPS_LIBS)
 
+# Likewise, the test includes the collector source.
+TESTS += flwalkpartest$(EXEEXT)
+check_PROGRAMS += flwalkpartest
+flwalkpartest_SOURCES = tests/flwalkpar.c
+flwalkpartest_LDADD = $(nodist_libgc_la_OBJECTS) $(EXTRA_TEST_LIBS) \
+                      @addobjs@ $(THREADDLLIBS) $(UNWINDLIBS) $(ATOMIC_OPS_LIBS)
+
 TESTS += unmapchunkstest$(EXEEXT)
 check_PROGRAMS += unmapchunkstest
 unmapchunkstest_SOURCES = tests/unmapchunks.c
@@ -536,6 +543,7 @@ check-without-test-driver: $(TESTS)
 	test ! -f expandmanytest$(EXEEXT) || ./expandmanytest$(EXEEXT)
 	test ! -f finalboundtest$(EXEEXT) || ./finalboundtest$(EXEEXT)
 	test ! -f finishtest$(EXEEXT) || ./finishtest$(EXEEXT)
+	test ! -f flwalkpartest$(EXEEXT) || ./flwalkpartest$(EXEEXT)
 	test ! -f forktest$(EXEEXT) || ./forktest$(EXEEXT)
 	test ! -f freelistmarkstest$(EXEEXT) || ./freelistmarkstest$(EXEEXT)
 	test ! -f heapsectstest$(EXEEXT) || ./heapsectstest$(EXEEXT)

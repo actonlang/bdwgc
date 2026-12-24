@@ -100,6 +100,15 @@ GC_EXTERN GC_VAR_ATTR unsigned GC_n_mark_procs;
  *        joins the phase.  (If `GC_NO_IDLE_MARKER_CV` macro is defined,
  *        then the initiating thread clears it when it leaves the
  *        phase.)
+ *   - Before that, while it pushes the roots with the world stopped, the
+ *     initiating thread walks the thread-local free lists, which it
+ *     collects first.  If the free lists are estimated to be large
+ *     enough, then it wakes up idle marker threads to help the walk (see
+ *     `GC_walk_fls_with_markers()`): the helpers and the initiating
+ *     thread claim the free lists one at a time by an atomic increment,
+ *     and mark the objects of each claimed one, without the mark lock.
+ *     The initiating thread waits for the helpers to finish before it
+ *     pushes the rest of the roots.
  *
  * This is an experiment to see if we can do something along the lines
  * of the University of Tokyo SGC in a less intrusive, though probably
@@ -110,18 +119,20 @@ GC_EXTERN GC_VAR_ATTR unsigned GC_n_mark_procs;
 
 /*
  * `GC_notify_idle_markers()` is used when `GC_help_wanted` is set, i.e.
- * at the start of a parallel mark phase.  `GC_notify_all_marker()`
- * is used when the last active marker becomes inactive, when something
- * is added to the global mark stack, and when the last helper leaves the
- * phase; only the markers in the phase and the thread which initiated
- * the phase wait for these events.  If `GC_NO_IDLE_MARKER_CV` macro is
- * defined, then the marker threads waiting for a phase wait on the same
- * condition variable as the markers in a phase, and
- * `GC_notify_all_marker()` is also used just after `GC_mark_no` is
- * incremented.  (If the parallel marker is not based on pthreads, then
- * every marker thread waits on an event of its own, which both functions
- * set.)  The condition variables could be split further to scale to
- * really large numbers of processors.
+ * at the start of a parallel mark phase, and at the start of a walk of
+ * the thread-local free lists which wants helpers.
+ * `GC_notify_all_marker()` is used when the last active marker becomes
+ * inactive, when something is added to the global mark stack, when the
+ * last helper leaves the phase, and when the last helper of a walk of the
+ * free lists finishes; only the markers in the phase and the thread which
+ * initiated the phase (or the walk) wait for these events.  If
+ * `GC_NO_IDLE_MARKER_CV` macro is defined, then the marker threads
+ * waiting for a phase wait on the same condition variable as the markers
+ * in a phase, and `GC_notify_all_marker()` is also used just after
+ * `GC_mark_no` is incremented.  (If the parallel marker is not based on
+ * pthreads, then every marker thread waits on an event of its own, which
+ * both functions set.)  The condition variables could be split further
+ * to scale to really large numbers of processors.
  */
 #endif /* PARALLEL_MARK */
 
