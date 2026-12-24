@@ -125,6 +125,31 @@ GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
 GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
     GC_malloc_client_kind(size_t /* `lb` */);
 
+/**
+ * `GC_malloc_client_kind1(lb)` to `GC_malloc_client_kind7(lb)` are the
+ * same as `GC_malloc_kind(lb, k + 1)` to `GC_malloc_kind(lb, k + 7)` for
+ * the kind `k` of `GC_malloc_client_kind`, and each has its kind as a
+ * constant in the same way.  These kinds should be made by the client
+ * too.  Unlike `k`, they need no thread-local free lists: the objects of
+ * a kind without them are allocated from the global free lists.  Defined
+ * only in the builds with `k`, each one where its kind is below
+ * `MAXOBJKINDS` of the collector (24 by default).
+ */
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind1(size_t /* `lb` */);
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind2(size_t /* `lb` */);
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind3(size_t /* `lb` */);
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind4(size_t /* `lb` */);
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind5(size_t /* `lb` */);
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind6(size_t /* `lb` */);
+GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL
+    GC_malloc_client_kind7(size_t /* `lb` */);
+
 #ifdef GC_THREADS
 /* Same as `GC_malloc_kind` but uses only the global free-list. */
 GC_API GC_ATTR_MALLOC GC_ATTR_ALLOC_SIZE(1) void *GC_CALL

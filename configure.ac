@@ -1295,7 +1295,9 @@ AC_ARG_ENABLE(tl-client-kind,
                      --with-cross-host, below the value of
                      --enable-thread-freelists-kinds with thread-local
                      allocation, a static assertion checks the exact
-                     range)])])
+                     range), and GC_malloc_client_kind1() to
+                     GC_malloc_client_kind7() for the kinds N+1 to N+7
+                     below MAXOBJKINDS])])
 if test -n "${enable_tl_client_kind}" \
         -a "${enable_tl_client_kind}" != no; then
   dnl The kinds below `GC_N_KINDS_INITIAL_VALUE` are predefined, and there

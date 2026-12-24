@@ -163,7 +163,7 @@ set(thread_freelists_kinds
 set(tl_client_kind
     0
     CACHE STRING
-    "Number of a kind made by the client which GC_malloc_client_kind allocates, in range 4..23 (3..23 with enable_atomic_uncollectable off), below thread_freelists_kinds with thread-local allocation (0 for none), a static assertion checks the exact range"
+    "Number of a kind made by the client which GC_malloc_client_kind allocates, in range 4..23 (3..23 with enable_atomic_uncollectable off), below thread_freelists_kinds with thread-local allocation (0 for none), a static assertion checks the exact range, GC_malloc_client_kind1..7 allocate the seven kinds after it, those below MAXOBJKINDS"
 )
 
 # Override the default build type to `RelWithDebInfo` (this instructs `cmake`

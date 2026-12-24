@@ -753,13 +753,14 @@ size starting from its first allocation of that size (see
 (for the threads registered afterwards).  Has no effect unless
 `THREAD_LOCAL_ALLOC` is defined.
 
-`GC_NO_TL_MALLOC_FAST_PATH` - Causes `GC_malloc()`, `GC_malloc_atomic()` and
-`GC_malloc_client_kind()` (with `THREAD_LOCAL_ALLOC`) to call
-`GC_malloc_kind()`, which takes every object from the thread-local free list
-by `GC_FAST_MALLOC_GRANS()` in the non-inlined `GC_malloc_kind_tl_slow()`.
-By default, these functions inline the thread-local allocation, and an object
-of a nonempty thread-local free list is taken by an inline fast path.  It
-turns this speedup off.
+`GC_NO_TL_MALLOC_FAST_PATH` - Causes `GC_malloc()`, `GC_malloc_atomic()`,
+`GC_malloc_client_kind()` and `GC_malloc_client_kind1()` to
+`GC_malloc_client_kind7()` (with `THREAD_LOCAL_ALLOC`) to call
+`GC_malloc_kind()`, which takes every object of a kind with thread-local free
+lists from the thread-local free list by `GC_FAST_MALLOC_GRANS()` in the
+non-inlined `GC_malloc_kind_tl_slow()`.  By default, these functions inline
+the thread-local allocation, and an object of a nonempty thread-local free
+list is taken by an inline fast path.  It turns this speedup off.
 
 `GC_TL_REFILL_MAX=<value>` - Sets the alternate default value (1..32) of the
 maximum number of heap blocks taken by a single refill of a thread-local free
@@ -794,6 +795,14 @@ the first two bounds in every build.  Another one checks the third bound only
 where `n` is compiled into the thread-local allocation: with
 `GC_NO_TL_MALLOC_FAST_PATH`, `GC_malloc_kind()` allocates an object of a kind
 not below `THREAD_FREELISTS_KINDS` from the global free lists instead.
+The macro also defines `GC_malloc_client_kind1()` to
+`GC_malloc_client_kind7()`, for the kinds `n + 1` to `n + 7`, each one only if
+its kind is below `MAXOBJKINDS`.  Each allocates an object of its kind as
+`GC_malloc_client_kind()` does, with the kind compiled in as a constant in the
+same builds.  These kinds should be made by the client too, but they need not
+be below `THREAD_FREELISTS_KINDS`: the inlined thread-local allocation of
+a kind which is not compiles to a call of `GC_malloc_kind_global()`, which
+allocates from the global free lists.
 
 `GC_ALLOCD_BYTES_PER_FINALIZER=<value>` - Sets the alternate default value of
 `GC_allocd_bytes_per_finalizer` variable.

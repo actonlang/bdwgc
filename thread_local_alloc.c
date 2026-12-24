@@ -420,8 +420,9 @@ GC_malloc_kind_tl_slow(size_t lb, int kind, void **tiny_fl)
 /*
  * The thread-local allocation of an object of the given `kind`.  Inlined
  * into `GC_malloc_kind()`, `GC_malloc()`, `GC_malloc_atomic()` and (if
- * `GC_TL_CLIENT_KIND` macro is defined) `GC_malloc_client_kind()`, thus
- * the checks of `kind` are done at compile time in the latter ones.  If
+ * `GC_TL_CLIENT_KIND` macro is defined) `GC_malloc_client_kind()` and
+ * `GC_malloc_client_kind1()` to `GC_malloc_client_kind7()`, thus the
+ * checks of `kind` are done at compile time in all but the first one.  If
  * `GC_NO_TL_MALLOC_FAST_PATH` macro is defined, then only
  * `GC_malloc_kind()` uses it, and it always calls the slow path.
  */
@@ -519,6 +520,67 @@ GC_malloc_client_kind(size_t lb)
   GC_STATIC_ASSERT(GC_TL_CLIENT_KIND < THREAD_FREELISTS_KINDS);
   return malloc_kind_tl(lb, GC_TL_CLIENT_KIND);
 }
+
+/*
+ * The kinds after `GC_TL_CLIENT_KIND`, each one below `MAXOBJKINDS`.
+ * The allocation of a kind not below `THREAD_FREELISTS_KINDS` compiles
+ * to a call of `GC_malloc_kind_global()`.
+ */
+#      if GC_TL_CLIENT_KIND + 1 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind1(size_t lb)
+{
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND + 1);
+}
+#      endif
+
+#      if GC_TL_CLIENT_KIND + 2 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind2(size_t lb)
+{
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND + 2);
+}
+#      endif
+
+#      if GC_TL_CLIENT_KIND + 3 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind3(size_t lb)
+{
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND + 3);
+}
+#      endif
+
+#      if GC_TL_CLIENT_KIND + 4 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind4(size_t lb)
+{
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND + 4);
+}
+#      endif
+
+#      if GC_TL_CLIENT_KIND + 5 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind5(size_t lb)
+{
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND + 5);
+}
+#      endif
+
+#      if GC_TL_CLIENT_KIND + 6 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind6(size_t lb)
+{
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND + 6);
+}
+#      endif
+
+#      if GC_TL_CLIENT_KIND + 7 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind7(size_t lb)
+{
+  return malloc_kind_tl(lb, GC_TL_CLIENT_KIND + 7);
+}
+#      endif
 #    endif
 #  endif
 

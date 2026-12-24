@@ -460,6 +460,63 @@ GC_malloc_client_kind(size_t lb)
                    && GC_TL_CLIENT_KIND < MAXOBJKINDS);
   return GC_malloc_kind(lb, GC_TL_CLIENT_KIND);
 }
+
+/* The kinds after `GC_TL_CLIENT_KIND`, each one below `MAXOBJKINDS`. */
+#    if GC_TL_CLIENT_KIND + 1 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind1(size_t lb)
+{
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND + 1);
+}
+#    endif
+
+#    if GC_TL_CLIENT_KIND + 2 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind2(size_t lb)
+{
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND + 2);
+}
+#    endif
+
+#    if GC_TL_CLIENT_KIND + 3 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind3(size_t lb)
+{
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND + 3);
+}
+#    endif
+
+#    if GC_TL_CLIENT_KIND + 4 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind4(size_t lb)
+{
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND + 4);
+}
+#    endif
+
+#    if GC_TL_CLIENT_KIND + 5 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind5(size_t lb)
+{
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND + 5);
+}
+#    endif
+
+#    if GC_TL_CLIENT_KIND + 6 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind6(size_t lb)
+{
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND + 6);
+}
+#    endif
+
+#    if GC_TL_CLIENT_KIND + 7 < MAXOBJKINDS
+GC_API GC_ATTR_MALLOC void *GC_CALL
+GC_malloc_client_kind7(size_t lb)
+{
+  return GC_malloc_kind(lb, GC_TL_CLIENT_KIND + 7);
+}
+#    endif
 #  endif
 #endif
 
