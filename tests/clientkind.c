@@ -278,13 +278,10 @@ main(void)
 #  endif
   for (i = 0; i < N_CLIENT_KIND_MALLOC; i++) {
     client_kind = GC_TL_CLIENT_KIND + i;
-    kind_local = client_kind_local(client_kind);
     local = client_kind_first_allocation_local(i);
-    printf("GC_TL_CLIENT_KIND + %d: kind %d allocated from %s free lists, %s"
-           " ones expected\n",
-           i, client_kind, local ? "thread-local" : "global",
-           kind_local ? "thread-local" : "global");
-    CHECK(local == kind_local);
+    printf("GC_TL_CLIENT_KIND + %d: kind %d allocated from %s free lists\n", i,
+           client_kind, local ? "thread-local" : "global");
+    CHECK(local == client_kind_local(client_kind));
   }
 #endif
   GC_enable();
