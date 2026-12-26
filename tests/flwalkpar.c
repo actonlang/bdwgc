@@ -942,8 +942,8 @@ main(void)
 #ifdef GC_PTHREADS
       CHECK(GC_pthread_join(th[0], NULL) == 0);
 #else
+      /* Its handle is closed at the end, with the others. */
       CHECK(WaitForSingleObject(th[0], INFINITE) == WAIT_OBJECT_0);
-      CHECK(CloseHandle(th[0]));
 #endif
 #ifdef FORK_CHILD
       fork_child();
@@ -957,14 +957,20 @@ main(void)
     n_main_collections++;
     sleep_ms(5);
   }
-  for (t = forked ? 1 : 0; t < N_WORKERS; t++) {
 #ifdef GC_PTHREADS
+  for (t = forked ? 1 : 0; t < N_WORKERS; t++)
     CHECK(GC_pthread_join(th[t], NULL) == 0);
 #else
+  /*
+   * Each handle is closed only here, after its last wait (MSVC `-analyze`
+   * takes a closed handle in `th[]` for unset memory).  A second wait for
+   * the first worker returns at once.
+   */
+  for (t = 0; t < N_WORKERS; t++) {
     CHECK(WaitForSingleObject(th[t], INFINITE) == WAIT_OBJECT_0);
     CHECK(CloseHandle(th[t]));
-#endif
   }
+#endif
 #ifdef FORK_CHILD
   if (!forked)
     fork_child();
