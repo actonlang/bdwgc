@@ -165,6 +165,21 @@
 /* Seconds after which the child process is considered hung. */
 #define CHILD_TIMEOUT 60
 
+/*
+ * The milliseconds that the main thread waits between its collections
+ * while the threads allocate.  A thread waits for the spin lock by
+ * sleeping up to about 17 ms between tries.  A stop of the world by
+ * signals ends that sleep, and the thread tries again while the
+ * collecting thread still holds the lock.  With a shorter wait, its next
+ * try would come after the next collection has taken the lock, and the
+ * threads would rarely get the lock.
+ */
+#ifdef USE_SPIN_LOCK
+#  define COLLECT_WAIT_MS 20
+#else
+#  define COLLECT_WAIT_MS 5
+#endif
+
 /* The requested sizes of the objects, in words. */
 static const size_t size_words[N_SIZES] = { 4, 9, 17, 30 };
 
@@ -955,7 +970,7 @@ main(void)
 #endif
     GC_gcollect();
     n_main_collections++;
-    sleep_ms(5);
+    sleep_ms(COLLECT_WAIT_MS);
   }
 #ifdef GC_PTHREADS
   for (t = forked ? 1 : 0; t < N_WORKERS; t++)
