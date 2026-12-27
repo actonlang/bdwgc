@@ -557,6 +557,82 @@ check_proc(struct hblk *h)
          by_length ? "runs" : "one by one");
 }
 
+struct scan_range {
+  void *free_link;
+  size_t bottom;
+  size_t top;
+};
+
+static void GC_CALLBACK
+get_scan_range(const void *p, size_t size, size_t *bottom, size_t *top)
+{
+  const struct scan_range *range = (const struct scan_range *)p;
+
+  UNUSED_ARG(size);
+  *bottom = range->bottom;
+  *top = range->top;
+}
+
+/* Clip the first and last dirty blocks, preserve a clean hole, and ignore
+ * dirty blocks on either side of the range. */
+static void
+check_bounded_rescan(void)
+{
+  int kind = (int)GC_new_scan_range_kind(get_scan_range);
+  struct scan_range *range
+      = (struct scan_range *)GC_generic_malloc(6 * HBLKSIZE, kind);
+  struct hblk *h;
+  const hdr *hhdr;
+  mse stack[3], *before;
+  word saved[6];
+  size_t i;
+
+  CHECK(range != NULL);
+  CHECK(GC_scan_range_mark((word *)range, stack, stack + 3, 0) == stack);
+  range->bottom = HBLKSIZE + sizeof(ptr_t);
+  range->top = 4 * HBLKSIZE + sizeof(ptr_t);
+  CHECK(GC_scan_range_mark((word *)range, stack, stack + 3, 0) == stack + 1);
+  CHECK(stack[1].mse_start == (ptr_t)range + range->bottom);
+  CHECK(stack[1].mse_descr == (range->top - range->bottom) + GC_DS_LENGTH);
+  GC_gcollect();
+
+  h = HBLKPTR(range);
+  LOCK();
+  hhdr = HDR(h);
+  CHECK(mark_bit_from_hdr(hhdr, 0));
+  CHECK(GC_wbar_large_by_block(hhdr));
+  for (i = 0; i < 6; i++) {
+    size_t index = PHT_HASH(h + i);
+
+    saved[i] = get_pht_entry_from_index(GC_grungy_pages, index);
+    if (i == 2) {
+      GC_grungy_pages[divWORDSZ(index)] &= ~((word)1 << modWORDSZ(index));
+    } else {
+      set_pht_entry_from_index(GC_grungy_pages, index);
+    }
+  }
+
+  before = GC_mark_stack_top;
+  CHECK(GC_push_next_marked_dirty(h) == h + OBJ_SZ_TO_BLOCKS(hhdr->hb_sz));
+  CHECK(GC_mark_stack_top == before + 2);
+  CHECK(before[1].mse_start == (ptr_t)range + range->bottom);
+  CHECK(before[1].mse_descr == (2 * HBLKSIZE - range->bottom) + GC_DS_LENGTH);
+  CHECK(before[2].mse_start == (ptr_t)range + 3 * HBLKSIZE);
+  CHECK(before[2].mse_descr == (range->top - 3 * HBLKSIZE) + GC_DS_LENGTH);
+  GC_mark_stack_top = before;
+
+  for (i = 0; i < 6; i++) {
+    if (!saved[i]) {
+      size_t index = PHT_HASH(h + i);
+
+      GC_grungy_pages[divWORDSZ(index)] &= ~((word)1 << modWORDSZ(index));
+    } else {
+      set_pht_entry_from_index(GC_grungy_pages, PHT_HASH(h + i));
+    }
+  }
+  UNLOCK();
+}
+
 int
 main(void)
 {
@@ -626,6 +702,7 @@ main(void)
   run(~(size_t)0, "one marker");
   run(0, "all markers");
   GC_set_on_collection_event(0);
+  check_bounded_rescan();
   printf("SUCCEEDED\n");
   return 0;
 }
